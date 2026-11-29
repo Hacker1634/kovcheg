@@ -9,7 +9,7 @@ from urllib.parse import quote, unquote
 release = Path(sys.argv[1])
 static = Path(sys.argv[2])
 suffixes = {".js", ".css", ".json", ".png", ".jpg", ".jpeg", ".svg", ".webp", ".avif", ".gif",
-            ".wav", ".ogg", ".mp3", ".m4a", ".woff", ".woff2"}
+            ".wav", ".ogg", ".mp3", ".m4a", ".woff", ".woff2", ".glb", ".hdr"}
 release_url = "/static/releases/" + release.name + "/"
 generated = {"preload.json", "asset-versions.json"}
 references = re.compile(r"""(/static/[^\s"'<>\x60{}()]+\.(?:png|jpg|jpeg|webp|svg|gif|avif|wav|mp3|ogg|m4a|css|woff2?)(?:\?[^\s"'<>\x60{}()]+)?)""", re.I)

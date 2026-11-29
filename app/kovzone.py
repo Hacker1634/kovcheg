@@ -117,6 +117,7 @@ class Player:
     jump_time: float = 0.0
     exit_time: float = 0.0
     wants_canopy: bool = False
+    wardrobe: dict[str,str] = field(default_factory=dict)
 
     @property
     def gun(self):
@@ -126,10 +127,10 @@ class Player:
         return {
             "id":self.id,"name":self.name,"team":self.team,"bot":self.bot,"stage":self.stage,
             "x":round(self.x,3),"z":round(self.z,3),"y":round(self.y,3),"yaw":round(self.yaw,3),
-            "pitch":round(self.pitch,3),"vx":round(self.vx,3),"vz":round(self.vz,3),
+            "pitch":round(self.pitch,3),"vx":round(self.vx,3),"vz":round(self.vz,3),"vy":round(self.vy,3),
             "hp":max(0,round(self.hp)),"armor":round(self.armor),"weapon":self.gun.code if self.gun else "",
             "car":self.vehicle,"knock":round(self.knock,1),"kills":self.kills,"place":self.place,
-            "connected":self.connected,
+            "connected":self.connected,"wardrobe":self.wardrobe,
         }
 
 
@@ -758,7 +759,7 @@ class Match:
 
     def snapshot(self):
         return {"phase":self.phase,"tick":self.tick,"time":round(self.time,2),"plane":[round(v,3) for v in self.plane],
-                "route":self.route,"zone":[round(v,2) for v in self.zone],"next":[round(v,2) for v in self.next_zone],
+                "route":self.route,"flightDuration":FLIGHT,"zone":[round(v,2) for v in self.zone],"next":[round(v,2) for v in self.next_zone],
                 "timer":round(self.zone_clock,1),"winner":self.winner,"reason":self.reason,
                 "alive":sum(p.stage!="out" for p in self.players.values()),
                 "players":[p.public() for p in self.players.values()],"cars":[c.data() for c in self.vehicles.values()],

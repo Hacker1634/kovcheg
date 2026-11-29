@@ -164,6 +164,8 @@ def test_two_clients_room_and_shared_flight_state(monkeypatch):
         return models.User(id=n,telegram_id=123400+n,first_name=f"Player {n}")
 
     app.dependency_overrides[current_user]=user
+    app.dependency_overrides[kovzone.get_db]=lambda:None
+    monkeypatch.setattr(kovzone,"character_wardrobe",lambda db,uid:{"cape":"wardrobe_cape_k"} if uid==1 else {})
     base="/api/arcade/kovzone"
     p1={"X-Simulated-User":"1"}
     p2={"X-Simulated-User":"2"}
@@ -181,13 +183,23 @@ def test_two_clients_room_and_shared_flight_state(monkeypatch):
             summary=client.post(base+"/start",headers=p1).json()
             assert summary["battle"]["phase"]=="flight"
             assert len(summary["battle"]["players"])==4
-            a.send_json({"type":"input","seq":3,"actions":["jump"]})
+            player=next(p for p in summary["battle"]["players"] if p["id"]==first["me"])
+            assert player["wardrobe"]=={"cape":"wardrobe_cape_k"}
+            assert client.post(base+"/flight",headers=p1,json={"action":"other"}).status_code==422
+            assert client.post(base+"/flight",headers=p1,json={"action":"jump"}).json()["accepted"]
             while True:
                 message=b.receive_json()
                 battle=message.get("battle")
                 if battle and any(p["id"]==first["me"] and p["stage"]=="fall" for p in battle["players"]):
                     break
             assert battle["time"]<FLIGHT
+            assert not client.post(base+"/flight",headers=p1,json={"action":"jump"}).json()["accepted"]
+            assert client.post(base+"/flight",headers=p1,json={"action":"chute"}).json()["accepted"]
+            while True:
+                battle=b.receive_json().get("battle")
+                if battle and any(p["id"]==first["me"] and p["stage"]=="chute" for p in battle["players"]):
+                    break
+            assert sum(e["kind"]=="dive" and e["actor"]==first["me"] for e in battle["events"])==1
             assert len({p["team"] for p in battle["players"]})==2
         client.post(base+"/leave",headers=p1)
         client.post(base+"/leave",headers=p2)

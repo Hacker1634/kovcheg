@@ -14,10 +14,13 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
 
 from app import models
 from app.api._helpers import require_open_section
 from app.auth import current_user
+from app.db import get_db
+from app.api.profile import _loadout_to_out
 from app.kovzone import ACTIONS, DT, ITEMS, MODES, WEAPONS, Match, Player
 from app.kovzone_world import world_payload
 
@@ -40,6 +43,7 @@ class Member:
     socket: WebSocket | None = None
     updates: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=1))
     ack: int = -1
+    wardrobe: dict[str,str] = field(default_factory=dict)
 
     def publish(self, payload):
         if self.updates.full():
@@ -89,7 +93,7 @@ class ZoneHub:
         for m in active:
             m.publish(self.state(lobby,m.uid,public))
 
-    def create(self, uid, name, mode, bots):
+    def create(self, uid, name, mode, bots, wardrobe=None):
         existing=self.lobby(uid)
         if existing:
             raise HTTPException(409,"Вы уже в комнате")
@@ -100,9 +104,9 @@ class ZoneHub:
             code = "".join(secrets.choice(ALPHABET) for _ in range(6))
         lobby=Lobby(code,mode,uid,bots)
         self.rooms[code]=lobby
-        return self.join(uid,name,code)
+        return self.join(uid,name,code,wardrobe)
 
-    def join(self, uid, name, code):
+    def join(self, uid, name, code, wardrobe=None):
         lobby=self.rooms.get(code)
         if lobby is None:
             raise HTTPException(404,"Комната не найдена")
@@ -119,7 +123,7 @@ class ZoneHub:
         number=next(i for i in range(slots) if f"p{i}" not in used)
         counts=[sum(m.team==team for m in lobby.members.values()) for team in (0,1)]
         team=number if lobby.mode=="solo" else int(counts[1]<counts[0])
-        lobby.members[uid]=Member(uid,f"p{number}",str(name or "Игрок")[:28],team)
+        lobby.members[uid]=Member(uid,f"p{number}",str(name or "Игрок")[:28],team,wardrobe=wardrobe or {})
         self.roster[uid]=code
         self.broadcast(lobby)
         return lobby
@@ -158,7 +162,7 @@ class ZoneHub:
             raise HTTPException(409,"Для матча 2 × 2 нужны четыре игрока")
         if not lobby.bots and len(humans)<2:
             raise HTTPException(409,"Дождитесь соперника или включите ботов")
-        players=[Player(m.id,m.name,m.team,False,m.socket is not None) for m in humans]
+        players=[Player(m.id,m.name,m.team,False,m.socket is not None,wardrobe=m.wardrobe) for m in humans]
         if lobby.bots:
             used={p.team for p in players}
             for i in range(slots-len(players)):
@@ -278,18 +282,42 @@ async def status(user: models.User=Depends(current_user)):
             "current":hub.state(lobby,user.id) if lobby else None}
 
 
+def character_wardrobe(db:Session,user_id:int):
+    loadout=db.query(models.UserSkinLoadout).filter_by(user_id=user_id).first()
+    values=_loadout_to_out(db,loadout).model_dump(exclude_none=True)
+    return {slot:values[slot] for slot in ("head","torso","legs","feet","cape") if slot in values}
+
+
 @router.post("/rooms")
-async def room(body:Create,user:models.User=Depends(current_user)):
-    lobby=hub.create(user.id,user.first_name,body.mode,body.bots)
+async def room(body:Create,user:models.User=Depends(current_user),db:Session=Depends(get_db)):
+    lobby=hub.create(user.id,user.first_name,body.mode,body.bots,character_wardrobe(db,user.id))
     hub.running()
     return hub.state(lobby,user.id)
 
 
 @router.post("/join")
-async def join(body:Join,user:models.User=Depends(current_user)):
-    lobby=hub.join(user.id,user.first_name,body.code)
+async def join(body:Join,user:models.User=Depends(current_user),db:Session=Depends(get_db)):
+    lobby=hub.join(user.id,user.first_name,body.code,character_wardrobe(db,user.id))
     hub.running()
     return hub.state(lobby,user.id)
+
+
+class FlightAction(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    action: Literal["jump","chute"]
+
+
+@router.post("/flight")
+async def flight(body:FlightAction,user:models.User=Depends(current_user)):
+    lobby=hub.require_room(user.id)
+    battle=lobby.battle
+    if battle is None or battle.phase=="finished":
+        raise HTTPException(409,"Матч не идёт")
+    p=battle.players[lobby.members[user.id].id]
+    expected="plane" if body.action=="jump" else "fall"
+    if p.stage==expected:
+        p.moves.add(body.action)
+    return {"stage":p.stage,"accepted":p.stage==expected}
 
 
 @router.post("/ticket")
