@@ -13,6 +13,7 @@ from fastapi import Cookie, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app import models
+from app.wardrobe import grant_starter_wardrobe
 from app.config import get_settings
 from app.db import get_db
 from app.players import binding_for, is_bound_admin
@@ -123,6 +124,7 @@ def upsert_user(db: Session, tg_user: dict[str, Any]) -> models.User | None:
         db.add(user)
         db.flush()
         db.add(models.Wallet(user_id=user.id, balance=0))
+        grant_starter_wardrobe(db, user.id)
         db.flush()
         return user
     return None

@@ -229,11 +229,15 @@ class LoginGiftClaimOut(BaseModel):
     gifts: list[LoginGiftOut] = Field(default_factory=list)
 
 
+SkinSlot = Literal["head", "torso", "legs", "feet", "cape", "tree_garland", "tree_toys", "tree_snow", "tree_gifts"]
+
+
 class SkinLoadoutOut(BaseModel):
     head: str | None = None
     torso: str | None = None
     legs: str | None = None
     feet: str | None = None
+    cape: str | None = None
     tree_garland: str | None = None
     tree_toys: str | None = None
     tree_snow: str | None = None
@@ -243,11 +247,11 @@ class SkinLoadoutOut(BaseModel):
 
 class SkinEquipRequest(BaseModel):
     item_id: StrictInt = Field(ge=1)
-    slot: Literal["head", "torso", "legs", "feet", "tree_garland", "tree_toys", "tree_snow", "tree_gifts"]
+    slot: SkinSlot
 
 
 class SkinUnequipRequest(BaseModel):
-    slot: Literal["head", "torso", "legs", "feet", "tree_garland", "tree_toys", "tree_snow", "tree_gifts"]
+    slot: SkinSlot
 
 
 class TreeDecorationOut(BaseModel):
@@ -273,6 +277,7 @@ class ProfilePayload(BaseModel):
     failure_fragment_cost: int = 10
     inventory: list[InventoryItemOut]
     skin_inventory: list[InventoryItemOut] = Field(default_factory=list)
+    skin_catalog: list[ItemOut] = Field(default_factory=list)
     user_tasks: list[UserTaskOut]
     daily_plan: TaskOut | None = None
     login_gifts: list[LoginGiftOut] = Field(default_factory=list)
@@ -355,7 +360,7 @@ class AdminItemBody(BaseModel):
     can_gift: bool = True
     can_activate: bool = False
     lootbox_reward_tier: Literal["normal", "special", "super_special"] = "normal"
-    skin_slot: Literal["head", "torso", "legs", "feet", "tree_garland", "tree_toys", "tree_snow", "tree_gifts"] | None = None
+    skin_slot: SkinSlot | None = None
 
 class ItemCategoryOut(BaseModel):
     id: int

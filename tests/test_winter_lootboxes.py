@@ -198,8 +198,8 @@ class WinterLootboxTests(unittest.TestCase):
     def test_legendary_cosmetics_are_granted_when_stock_runs_out(self):
         with self.sessions() as db:
             box = models.Item(code="legend_box", name="Ковбокс", icon="/box.svg", lootbox_pool_code="seasonal")
-            crown = models.Item(code="skin_crown", name="Корона", icon="/crown.svg", rarity="Легендарный", skin_slot="head")
-            boots = models.Item(code="skin_boots", name="Сапоги", icon="/boots.svg", rarity="Легендарный", skin_slot="feet")
+            crown = models.Item(code="wardrobe_cape_spectrum", name="Радужный плащ", icon="/cape.svg", rarity="Легендарный", skin_slot="cape", lootbox_reward_tier="super_special")
+            boots = models.Item(code="wardrobe_cape_aurora", name="Северное сияние", icon="/cape.svg", rarity="Легендарный", skin_slot="cape", lootbox_reward_tier="super_special")
             physical = models.Item(code="physical_prize", name="Приз", icon="/prize.svg", lootbox_reward_tier="super_special")
             db.add_all([box, crown, boots, physical])
             db.flush()
@@ -214,7 +214,7 @@ class WinterLootboxTests(unittest.TestCase):
         with patch.object(profile, "uses_limited_lootbox_stock", return_value=True), patch.object(
             profile.secrets, "randbelow", return_value=0,
         ):
-            for index, expected in enumerate(["physical_prize", "skin_crown", "skin_boots", "skin_crown"]):
+            for index, expected in enumerate(["physical_prize", "wardrobe_cape_spectrum", "wardrobe_cape_aurora", "wardrobe_cape_spectrum"]):
                 payload = {"item_id": box_id, "request_id": f"legendary-stock-{index}"}
                 opened = self.client.post("/api/profile/inventory/open-lootbox", json=payload)
                 self.assertEqual(opened.status_code, 200, opened.text)

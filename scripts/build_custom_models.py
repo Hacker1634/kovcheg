@@ -12,10 +12,6 @@ from random import Random
 import struct
 import sys
 
-DEST = Path(sys.argv[1])
-CATALOG = Path(sys.argv[2])
-BOX_MODELS = Path(sys.argv[3])
-DEST.mkdir(parents=True, exist_ok=True)
 VERTEX = struct.Struct("<3h3b9B")
 
 DECOR_LIGHTS = ("tree_garland_aurora", "tree_lights_gold")
@@ -792,25 +788,36 @@ def package(models,path, reframe=False):
     return index
 
 
-decor,preview=make_decor()
-wardrobe={code:garment(kind,tint,code) for code,kind,tint in HUMAN_PALETTES}
-defaults = {
-    "person_hair_default": garment("head", "#65402c", "skin_head_hair"),
-    "person_torso_default": garment("torso", "#407c87", "default"),
-    "person_legs_default": garment("legs", "#40596f", "default"),
-    "person_feet_default": garment("feet", "#835b49", "default"),
-}
-models={"tree":make_tree(),**decor,"person":make_person(),"person_ground":person_ground(),**defaults,**wardrobe}
-index=package(models,DEST/"models.bin")
-thumbnails={**preview, **wardrobe}
-thumb_index=package(thumbnails,DEST/"thumbnail-source.bin",True)
-(DEST/"lights.json").write_text(json.dumps({
-    code: [[*[round(c,5) for c in pos], *[component / 255 for component in color(tint)]]
-           for pos,tint in bulbs_for(which)]
-    for which,code in enumerate(DECOR_LIGHTS)
-},separators=(",",":")),encoding="utf8")
-(DEST/"models.json").write_text(json.dumps(index,separators=(",",":")),encoding="utf8")
-(DEST/"thumbnail-source.json").write_text(json.dumps(thumb_index,separators=(",",":")),encoding="utf8")
-CATALOG.write_text(json.dumps([dict(zip(("code","name","group","rarity"),r)) for r in CATALOG_ROWS],
-                             ensure_ascii=False,indent=2)+"\n",encoding="utf8")
-print(len(models), "models", len(thumbnails), "thumbnail sources")
+
+def main():
+    global BOX_MODELS
+    DEST = Path(sys.argv[1])
+    CATALOG = Path(sys.argv[2])
+    BOX_MODELS = Path(sys.argv[3])
+    DEST.mkdir(parents=True, exist_ok=True)
+    decor,preview=make_decor()
+    wardrobe={code:garment(kind,tint,code) for code,kind,tint in HUMAN_PALETTES}
+    defaults = {
+        "person_hair_default": garment("head", "#65402c", "skin_head_hair"),
+        "person_torso_default": garment("torso", "#407c87", "default"),
+        "person_legs_default": garment("legs", "#40596f", "default"),
+        "person_feet_default": garment("feet", "#835b49", "default"),
+    }
+    models={"tree":make_tree(),**decor,"person":make_person(),"person_ground":person_ground(),**defaults,**wardrobe}
+    index=package(models,DEST/"models.bin")
+    thumbnails={**preview, **wardrobe}
+    thumb_index=package(thumbnails,DEST/"thumbnail-source.bin",True)
+    (DEST/"lights.json").write_text(json.dumps({
+        code: [[*[round(c,5) for c in pos], *[component / 255 for component in color(tint)]]
+               for pos,tint in bulbs_for(which)]
+        for which,code in enumerate(DECOR_LIGHTS)
+    },separators=(",",":")),encoding="utf8")
+    (DEST/"models.json").write_text(json.dumps(index,separators=(",",":")),encoding="utf8")
+    (DEST/"thumbnail-source.json").write_text(json.dumps(thumb_index,separators=(",",":")),encoding="utf8")
+    CATALOG.write_text(json.dumps([dict(zip(("code","name","group","rarity"),r)) for r in CATALOG_ROWS],
+                                 ensure_ascii=False,indent=2)+"\n",encoding="utf8")
+    print(len(models), "models", len(thumbnails), "thumbnail sources")
+
+
+if __name__ == "__main__":
+    main()

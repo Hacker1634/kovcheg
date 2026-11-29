@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.wardrobe import retired_character_item
 from app.api._helpers import ensure_wallet, require_open_section, return_market_listing_to_seller
 from app.api.profile import _inventory_to_out, _item_to_out, _user_to_out
 from app.auth import current_user
@@ -45,7 +46,7 @@ def listings(user: models.User = Depends(current_user), db: Session = Depends(ge
         .order_by(models.MarketListing.created_at.desc())
         .all()
     )
-    return [_listing_to_out(r) for r in rows]
+    return [_listing_to_out(r) for r in rows if not retired_character_item(r.item)]
 
 
 @router.get("/my", response_model=list[schemas.MarketListingOut])
@@ -56,7 +57,7 @@ def my_listings(user: models.User = Depends(current_user), db: Session = Depends
         .order_by(models.MarketListing.created_at.desc())
         .all()
     )
-    return [_listing_to_out(r) for r in rows]
+    return [_listing_to_out(r) for r in rows if not retired_character_item(r.item)]
 
 
 @router.post("/list", response_model=schemas.MarketListingOut)
@@ -75,7 +76,7 @@ def create_listing(
     )
     if inv is None or inv.quantity < payload.quantity:
         raise HTTPException(status_code=400, detail="Недостаточно предметов в инвентаре")
-    if not inv.item.can_gift:
+    if not inv.item.can_gift or retired_character_item(inv.item):
         raise HTTPException(status_code=400, detail="Этот предмет нельзя продавать")
     # Сохраняем нужные строки ДО commit (expire_on_commit аннулирует атрибуты).
     item_name = inv.item.name
@@ -128,7 +129,7 @@ def buy_listing(
 ) -> schemas.UserOut:
     begin_game_write(db)
     listing = db.query(models.MarketListing).filter(models.MarketListing.id == payload.listing_id).one_or_none()
-    if listing is None or not listing.is_active:
+    if listing is None or not listing.is_active or retired_character_item(listing.item):
         raise HTTPException(status_code=404, detail="Объявление не найдено")
     if not (1 <= listing.price <= MAX_LISTING_PRICE) or not (1 <= listing.quantity <= MAX_LISTING_QUANTITY):
         raise HTTPException(status_code=503, detail="Объявление настроено некорректно")

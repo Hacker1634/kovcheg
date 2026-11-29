@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.wardrobe import retired_character_item
+from app.wardrobe_catalog import CHARACTER_SLOTS, WARDROBE_CODES
 from app.access import FAILURE_FRAGMENTS_ENABLED, can_use_clicker, maintenance_sections, uses_limited_lootbox_stock
 from app.api._helpers import award_xp, ensure_wallet
 from app.winter_economy import SNOWFLAKE_CODE, snowflake_balance
@@ -101,7 +103,7 @@ def _item_to_out(item: models.Item) -> schemas.ItemOut:
     )
 
 
-SKIN_SLOTS = ("head", "torso", "legs", "feet", "tree_garland", "tree_toys", "tree_snow", "tree_gifts")
+SKIN_SLOTS = (*CHARACTER_SLOTS, "tree_garland", "tree_toys", "tree_snow", "tree_gifts")
 
 
 def _get_or_create_loadout(db: Session, user_id: int) -> models.UserSkinLoadout:
@@ -130,15 +132,18 @@ def _loadout_to_out(db: Session, loadout: models.UserSkinLoadout | None) -> sche
         slot: getattr(loadout, f"{slot}_item_id") for slot in SKIN_SLOTS
     }
     known = {
-        row.id: row.code
+        row.id: (row.code, row.skin_slot)
         for row in db.query(models.Item).join(models.InventoryItem).filter(
             models.InventoryItem.user_id == loadout.user_id,
             models.InventoryItem.quantity > 0,
             models.Item.id.in_([i for i in item_ids.values() if i])
         ).all()
+        if not retired_character_item(row)
     } if any(item_ids.values()) else {}
     return schemas.SkinLoadoutOut(
-        **{slot: known.get(item_id) for slot, item_id in item_ids.items()}
+        **{slot: known.get(item_id, (None, None))[0]
+           if known.get(item_id, (None, None))[1] == slot else None
+           for slot, item_id in item_ids.items()}
     )
 
 
@@ -146,7 +151,7 @@ def _inventory_to_out(rows: list[models.InventoryItem]) -> list[schemas.Inventor
     return [
         schemas.InventoryItemOut(id=row.id, item=_item_to_out(row.item), quantity=row.quantity)
         for row in rows
-        if row.quantity > 0
+        if row.quantity > 0 and not retired_character_item(row.item)
     ]
 
 
@@ -288,6 +293,9 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
         failure_fragment_cost=models.FAILURE_FRAGMENT_COST,
         inventory=_inventory_to_out(inventory),
         skin_inventory=_inventory_to_out(skin_inventory),
+        skin_catalog=[_item_to_out(item) for item in db.query(models.Item).filter(
+            models.Item.code.in_(WARDROBE_CODES)
+        ).order_by(models.Item.id)],
         tree_loadout=schemas.TreeLoadoutOut(equipped=sorted(saved_tree_codes(db, user.id))),
         tree_catalog=tree_catalog(db),
         user_tasks=[_user_task_to_out(ut) for ut in user_tasks],
@@ -373,6 +381,8 @@ def equip_skin(
     ).one_or_none()
     if inv is None or inv.quantity < 1:
         raise HTTPException(status_code=400, detail="Этого скина нет в инвентаре")
+    if retired_character_item(inv.item):
+        raise HTTPException(status_code=410, detail="Этот скин снят с коллекции")
     if not inv.item.skin_slot:
         raise HTTPException(status_code=400, detail="Этот предмет не является скином")
     if inv.item.skin_slot != payload.slot:
@@ -543,7 +553,7 @@ def gift_item(
     )
     if inv is None or inv.quantity < payload.quantity:
         raise HTTPException(status_code=400, detail="Недостаточно предметов")
-    if not inv.item.can_gift:
+    if not inv.item.can_gift or retired_character_item(inv.item):
         raise HTTPException(status_code=400, detail="Этот предмет нельзя дарить")
     recipient = _resolve_recipient(db, payload.recipient)
     if recipient.id == user.id:
@@ -841,6 +851,8 @@ def _limited_stock_product(
 def _entry_available_for_user(db: Session, user: models.User, entry: models.LootboxPoolEntry) -> bool:
     if entry.reward_kind != "item" or entry.item is None:
         return True
+    if retired_character_item(entry.item):
+        return False
     if _stock_free_lootbox_item(entry.item):
         return True
     product = db.query(models.ShopProduct).filter(
@@ -875,7 +887,7 @@ def _fallback_shop_item(
     )
     if tier is not None:
         query = query.filter(models.Item.lootbox_reward_tier == tier)
-    rows = [item for item in query.all() if item.id not in excluded]
+    rows = [item for item in query.all() if item.id not in excluded and not retired_character_item(item)]
     stocked_ids = {
         item_id for (item_id,) in db.query(models.ShopProduct.item_id).filter(
             models.ShopProduct.is_active.is_(True),
@@ -883,13 +895,13 @@ def _fallback_shop_item(
         ).all()
     }
     available = [item for item in rows if item.id in stocked_ids]
-    if not available and tier == "super_special":
+    if not available and tier is not None:
         cosmetics = [
             item for item in db.query(models.Item).filter(
-                models.Item.skin_slot.in_(SKIN_SLOTS),
-                models.Item.rarity == "Легендарный",
+                models.Item.code.in_(WARDROBE_CODES),
+                models.Item.lootbox_reward_tier == tier,
                 models.Item.lootbox_pool_code.is_(None),
-            ).order_by(models.Item.id).all()
+            ).order_by(models.Item.id)
             if item.id not in excluded
         ]
         owned = {
@@ -924,6 +936,12 @@ def _resolved_reward_item(
     *,
     exclude_ids: set[int] | None = None,
 ) -> models.Item:
+    if retired_character_item(item):
+        return _fallback_shop_item(
+            db, user, exclude_ids=exclude_ids,
+            tier={"Легендарный": "super_special", "Эпический": "special", "Редкий": "special"}
+            .get(item.rarity, "normal"),
+        )
     if _stock_free_lootbox_item(item):
         return item
     product = db.query(models.ShopProduct).filter(

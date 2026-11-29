@@ -31,6 +31,10 @@ for file in release.rglob("*"):
                 local = static / bare.removeprefix("/static/")
             if local.is_file():
                 paths.add(source)
+mesh_index = release / "media" / "custom" / "models.json"
+if mesh_index.is_file() and b'"wardrobe_' in mesh_index.read_bytes():
+    paths.update("/static/" + file.relative_to(static).as_posix()
+                 for file in (static / "img" / "wardrobe").glob("*.webp"))
 for file in (static / "img").rglob("*"):
     if file.is_file() and file.suffix.lower() in suffixes:
         paths.add("/static/" + file.relative_to(static).as_posix())

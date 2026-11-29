@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.wardrobe import retired_character_item
 from app.api._helpers import ensure_wallet, require_open_section
 from app.api.profile import _item_to_out
 from app.auth import current_user
@@ -33,7 +34,8 @@ def product_currency(db: Session, product: models.ShopProduct) -> str:
 def list_products(db: Session = Depends(get_db)) -> list[schemas.ShopProductOut]:
     products = db.query(models.ShopProduct).filter(models.ShopProduct.is_active.is_(True)).order_by(models.ShopProduct.id).all()
     return [schemas.ShopProductOut(id=p.id, item=_item_to_out(p.item), price=p.price,
-                                   stock=p.stock, currency=product_currency(db, p)) for p in products]
+                                   stock=p.stock, currency=product_currency(db, p)) for p in products
+            if not retired_character_item(p.item)]
 
 
 @router.get("/restock-request/status")
@@ -88,7 +90,7 @@ def buy(
     product = (
         db.query(models.ShopProduct).filter(models.ShopProduct.id == payload.product_id, models.ShopProduct.is_active.is_(True)).one_or_none()
     )
-    if product is None:
+    if product is None or retired_character_item(product.item):
         raise HTTPException(status_code=404, detail="Товар не найден")
     if product.price <= 0 or product.price > MAX_PRODUCT_PRICE or product.stock < -1:
         raise HTTPException(status_code=503, detail="Товар настроен некорректно")

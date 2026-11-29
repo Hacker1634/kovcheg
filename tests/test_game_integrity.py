@@ -646,7 +646,7 @@ def test_equipping_a_skin_does_not_consume_it(game_api):
     client, sessions = game_api
     skins = _skin_client(client)
     with sessions() as db:
-        helmet = _make_skin(db, "skin_head_test", "head", "Эпический")
+        helmet = _make_skin(db, "wardrobe_head_hood", "head", "Эпический")
         db.add(models.InventoryItem(user_id=1, item_id=helmet.id, quantity=1))
         db.commit()
         helmet_id = helmet.id
@@ -654,7 +654,7 @@ def test_equipping_a_skin_does_not_consume_it(game_api):
     equipped = skins.post("/api/profile/skins/equip",
                           json={"item_id": helmet_id, "slot": "head"}, headers=_headers())
     assert equipped.status_code == 200
-    assert equipped.json()["skin_loadout"]["head"] == "skin_head_test"
+    assert equipped.json()["skin_loadout"]["head"] == "wardrobe_head_hood"
 
     # Ключевое отличие от активации: предмет остаётся в инвентаре.
     with sessions() as db:
@@ -663,7 +663,7 @@ def test_equipping_a_skin_does_not_consume_it(game_api):
 
     # Комплект виден и в обычном профиле.
     assert skins.get("/api/profile/me", headers=_headers()).json()[
-        "skin_loadout"]["head"] == "skin_head_test"
+        "skin_loadout"]["head"] == "wardrobe_head_hood"
 
     unequipped = skins.post("/api/profile/skins/unequip",
                             json={"slot": "head"}, headers=_headers())
@@ -675,7 +675,7 @@ def test_skin_cannot_be_equipped_into_a_foreign_slot(game_api):
     client, sessions = game_api
     skins = _skin_client(client)
     with sessions() as db:
-        boots = _make_skin(db, "skin_feet_test", "feet")
+        boots = _make_skin(db, "wardrobe_feet_hiking", "feet")
         db.add(models.InventoryItem(user_id=1, item_id=boots.id, quantity=1))
         db.commit()
         boots_id = boots.id
@@ -690,7 +690,7 @@ def test_skin_not_owned_cannot_be_equipped(game_api):
     skins = _skin_client(client)
     with sessions() as db:
         # Предмет существует в каталоге, но игроку не выдан.
-        crown = _make_skin(db, "skin_head_unowned", "head", "Легендарный")
+        crown = _make_skin(db, "wardrobe_head_cap", "head")
         db.commit()
         crown_id = crown.id
 
@@ -756,3 +756,34 @@ def test_slot_bonus_adds_to_existing_balance_once_after_explicit_claim(game_api)
     assert sorted(response.json()["awarded"] for response in responses) == [False, True]
     assert all(response.json()["wallet"]["bonus"] == 1037 for response in responses)
     assert client.get(wallet, headers=_headers(2)).json()["bonus_claimed"] is False
+
+
+def test_cape_replaces_cape_only_and_legacy_equipment_is_preserved(game_api):
+    client, sessions = game_api
+    skins = _skin_client(client)
+    with sessions() as db:
+        old = _make_skin(db, "skin_head_crown", "head", "Легендарный")
+        shirt = _make_skin(db, "wardrobe_torso_tee", "torso")
+        white = _make_skin(db, "wardrobe_cape_k", "cape", "Редкий")
+        red = _make_skin(db, "wardrobe_cape_cube", "cape", "Эпический")
+        ids = old.id, shirt.id, white.id, red.id
+        db.add_all([models.InventoryItem(user_id=1, item_id=i, quantity=1) for i in ids])
+        db.add(models.UserSkinLoadout(user_id=1, head_item_id=old.id))
+        db.commit()
+
+    old_id, shirt_id, white_id, red_id = ids
+    me = skins.get("/api/profile/me", headers=_headers()).json()
+    assert me["skin_loadout"]["head"] is None
+    assert old_id not in [entry["item"]["id"] for entry in me["skin_inventory"]]
+    equip = "/api/profile/skins/equip"
+    assert skins.post(equip, json={"item_id": old_id, "slot": "head"}, headers=_headers()).status_code == 410
+    for slot, item_id in [("torso", shirt_id), ("cape", white_id), ("cape", red_id)]:
+        response = skins.post(equip, json={"item_id": item_id, "slot": slot}, headers=_headers())
+        assert response.status_code == 200, response.text
+    equipped = response.json()["skin_loadout"]
+    assert equipped["torso"] == "wardrobe_torso_tee" and equipped["cape"] == "wardrobe_cape_cube"
+    removed = skins.post("/api/profile/skins/unequip", json={"slot": "cape"}, headers=_headers()).json()
+    assert removed["skin_loadout"] == {**equipped, "cape": None}
+    with sessions() as db:
+        assert db.query(models.UserSkinLoadout).filter_by(user_id=1).one().head_item_id == old_id
+        assert db.query(models.InventoryItem).filter_by(user_id=1, item_id=old_id).one().quantity == 1
