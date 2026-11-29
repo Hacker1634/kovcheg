@@ -21,6 +21,7 @@ from app.api import chat as chat_api
 from app.api import content as content_api
 from app.api import courier as courier_api
 from app.api import arena as arena_api
+from app.api import kovzone as kovzone_api
 from app.api import thin_ice as thin_ice_api
 from app.api import polar_express as polar_express_api
 from app.api import game as game_api
@@ -83,6 +84,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await arena_api.hub.shutdown()
+        await kovzone_api.hub.shutdown()
         await thin_ice_api.hub.shutdown()
         await polar_express_api.hub.shutdown()
 
@@ -110,6 +112,8 @@ app.include_router(arcade_api.router)
 app.include_router(courier_api.router)
 app.include_router(arena_api.router)
 app.include_router(arena_api.socket_router)
+app.include_router(kovzone_api.router)
+app.include_router(kovzone_api.socket_router)
 app.include_router(thin_ice_api.router)
 app.include_router(thin_ice_api.socket_router)
 app.include_router(polar_express_api.router)

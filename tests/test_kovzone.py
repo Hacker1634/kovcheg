@@ -1,0 +1,193 @@
+import math
+
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+import pytest
+
+from app import models
+from app.api import kovzone
+from app.auth import current_user
+from app.kovzone import DT, FLIGHT, Drop, Match, Player, WEAPONS
+from app.kovzone_world import BUILDINGS, LIMIT, blocked, obstruction, terrain
+
+
+def make_match(mode="solo",bots=False,seed=83):
+    count=4 if mode=="duo" else 12 if bots else 2
+    return Match(mode,[Player(f"p{i}",f"Player {i}", i%2 if mode=="duo" else i, bots) for i in range(count)],seed)
+
+
+def ground_player(game,id="p0",x=0,z=0):
+    player=game.players[id]
+    player.x,player.z=x,z
+    player.y=terrain(x,z)
+    player.stage="ground"
+    return player
+
+
+def control(game,player,actions=(),**kwargs):
+    game.input(player.id,{"actions":list(actions),"x":0,"z":0,"yaw":0,"pitch":0,
+                          "aim":False,"fire":False,"run":False,**kwargs})
+
+
+def advance(game,seconds):
+    for _ in range(round(seconds/DT)):
+        game.advance()
+
+
+def test_scale_and_accessible_buildings():
+    assert (LIMIT/12.7)**2>20
+    assert len(BUILDINGS)>=40
+    house=BUILDINGS[11]
+    doorway=house.x+house.door*.24
+    z=house.z-house.d/2
+    assert not blocked(doorway,z,house.y)
+    assert blocked(house.x-house.w*.41,z,house.y)
+    assert obstruction((house.x-house.w*.41, house.y+.72,z-3),(0,0,6))<.6
+    center=(house.x-house.w/2+doorway-1.3)/2
+    assert obstruction((center,house.y+1.55,z-3),(0,0,4))>.95
+    assert obstruction((doorway,house.y+1.2,z-3),(0,0,4))>.95
+
+
+def test_jump_parachute_land_and_auto_eject():
+    game=make_match()
+    first=game.players["p0"]
+    control(game,first,("jump",))
+    game.advance()
+    assert first.stage=="fall"
+    control(game,first,("chute",),z=1)
+    game.advance()
+    assert first.stage=="fall"
+    advance(game,.72)
+    assert first.stage=="chute"
+    advance(game,FLIGHT+16)
+    assert all(player.stage=="ground" for player in game.players.values())
+    assert math.isclose(first.y,terrain(first.x,first.z),abs_tol=1.6)
+
+
+def test_supplies_guns_reloading_and_healing():
+    game=make_match()
+    p=ground_player(game,x=-11,z=18)
+    for kind in ("spark","vector","horizon","ammo","armor","med"):
+        game.add_drop(kind,p.x,p.z)
+        game.take(p,game.drops[game.drop_id])
+    assert len(p.weapons)==2 and p.gun.code=="horizon"
+    assert p.armor==50 and p.med==1
+    assert p.ammo==58
+    assert any(drop.kind=="vector" for drop in game.drops.values())
+    p.gun.clip=1
+    control(game,p,("reload",))
+    advance(game,WEAPONS["horizon"]["reload"]+.1)
+    assert p.gun.clip==7 and p.ammo==52
+    p.hp=41
+    control(game,p,("heal",))
+    advance(game,2.8)
+    assert p.hp==84 and p.med==0
+
+
+def test_loot_has_height_and_wall_constraints():
+    game=make_match()
+    home=BUILDINGS[7]
+    x=home.x-home.w*.4
+    z=home.z-home.d/2
+    runner=ground_player(game,x=x,z=z-.75)
+    game.drops.clear()
+    game.add_drop("med",x,z+.75)
+    assert game.nearest(runner) is None
+    game.drops.clear()
+    game.add_drop("med",x,z-.57,height=runner.y+3.2)
+    assert game.nearest(runner) is None
+
+
+def test_car_drives_and_duo_passenger_can_exit():
+    game=make_match("duo")
+    car=next(iter(game.vehicles.values()))
+    rider=ground_player(game,x=car.x+1,z=car.z)
+    mate=ground_player(game,"p2",x=car.x-.9,z=car.z)
+    game.drops.clear()
+    game.interact(rider)
+    game.interact(mate)
+    assert car.seats==[rider.id,mate.id]
+    old=car.x,car.z
+    for _ in range(18):
+        control(game,rider,z=1)
+        game.advance()
+    assert math.hypot(car.x-old[0],car.z-old[1])>2
+    assert math.hypot(mate.x-car.x,mate.z-car.z)<1
+    game.interact(mate)
+    assert mate.vehicle==-1 and car.seats==[rider.id]
+
+
+def test_duo_knock_revive_and_victory_without_friendly_fire():
+    game=make_match("duo")
+    p=ground_player(game,"p0",-84,78)
+    mate=ground_player(game,"p2",-84.6,78)
+    enemy=ground_player(game,"p1",-87,78)
+    game.hurt(p,110,enemy)
+    assert p.hp==0 and p.knock>0
+    game.interact(mate)
+    advance(game,3.4)
+    assert p.hp==36 and not p.knock
+    game.eliminate(enemy,p)
+    game.eliminate(game.players["p3"],p)
+    game.advance()
+    assert game.phase=="finished" and game.winner==p.team
+    assert p.place==1
+
+
+def test_simulated_solo_bots_settle_and_zone_stays_nested():
+    game=make_match(bots=True,seed=6)
+    for _,_,x,z,r,xx,zz,rr,_ in game.circles:
+        assert math.hypot(xx-x,zz-z)+rr<r
+    for _ in range(5400):
+        game.advance()
+        if game.phase=="finished":
+            break
+    assert game.phase=="finished" and game.winner is not None
+    assert max(p.kills for p in game.players.values())>=1
+
+
+def test_messages_reject_nonfinite_data_and_invalid_buttons():
+    for delta in ({"x":float("nan")},{"seq":True},{"actions":["invent"]},{"fire":1},{"actions":"jump"}):
+        with pytest.raises(ValueError):
+            kovzone.parse_input({"type":"input","seq":2,**delta})
+
+
+def test_two_clients_room_and_shared_flight_state(monkeypatch):
+    hub=kovzone.ZoneHub()
+    monkeypatch.setattr(kovzone,"hub",hub)
+    app=FastAPI()
+    app.include_router(kovzone.router)
+    app.include_router(kovzone.socket_router)
+
+    def user(request:Request):
+        n=int(request.headers.get("X-Simulated-User","1"))
+        return models.User(id=n,telegram_id=123400+n,first_name=f"Player {n}")
+
+    app.dependency_overrides[current_user]=user
+    base="/api/arcade/kovzone"
+    p1={"X-Simulated-User":"1"}
+    p2={"X-Simulated-User":"2"}
+    with TestClient(app) as client:
+        first=client.post(base+"/rooms",headers=p1,json={"mode":"duo","bots":True}).json()
+        second=client.post(base+"/join",headers=p2,json={"code":first["code"]}).json()
+        assert first["code"]==second["code"] and first["me"]!=second["me"]
+        assert client.post(base+"/start",headers=p2).status_code==403
+        tokens=[client.post(base+"/ticket",headers=h).json()["ticket"] for h in (p1,p2)]
+        with client.websocket_connect("/ws/kovzone") as a,client.websocket_connect("/ws/kovzone") as b:
+            a.send_json({"ticket":tokens[0]})
+            b.send_json({"ticket":tokens[1]})
+            a.receive_json()
+            b.receive_json()
+            summary=client.post(base+"/start",headers=p1).json()
+            assert summary["battle"]["phase"]=="flight"
+            assert len(summary["battle"]["players"])==4
+            a.send_json({"type":"input","seq":3,"actions":["jump"]})
+            while True:
+                message=b.receive_json()
+                battle=message.get("battle")
+                if battle and any(p["id"]==first["me"] and p["stage"]=="fall" for p in battle["players"]):
+                    break
+            assert battle["time"]<FLIGHT
+            assert len({p["team"] for p in battle["players"]})==2
+        client.post(base+"/leave",headers=p1)
+        client.post(base+"/leave",headers=p2)
