@@ -111,10 +111,28 @@ def update_winter_shop(db: Session) -> None:
     db.execute(text("INSERT INTO maintenance_migrations(key) VALUES (:key)"), {"key": WINTER_SHOP_UPDATE_KEY})
 
 
+WINTER_BOX_PRICES_KEY = "2026-12-winter-box-prices-v3"
+
+
+def update_winter_box_prices(db: Session) -> None:
+    from app.api._helpers import sync_lootbox_shop_product
+
+    if db.execute(text("SELECT 1 FROM maintenance_migrations WHERE key=:key"), {"key": WINTER_BOX_PRICES_KEY}).first():
+        return
+
+    for code, price in (("winter-ice", 10), ("winter-seasonal", 50)):
+        pool = db.query(models.LootboxPool).filter_by(code=code).one()
+        pool.sale_price = price
+        pool.sale_currency = "snowflakes"
+        sync_lootbox_shop_product(db, pool)
+    db.execute(text("INSERT INTO maintenance_migrations(key) VALUES (:key)"), {"key": WINTER_BOX_PRICES_KEY})
+
+
 def seed_winter_catalog(db: Session) -> None:
     _seed_winter_catalog_v1(db)
     db.flush()
     update_winter_shop(db)
+    update_winter_box_prices(db)
     seed_tree_custom(db)
     configure_winter_box_rewards(db)
 

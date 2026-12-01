@@ -131,6 +131,10 @@ class ShopProductOut(BaseModel):
     stock: int = -1  # -1 = unlimited
 
 
+class ShopKovboxOut(ShopProductOut):
+    star_odds: list[float]  # Final percentages, ordered from one to four stars.
+
+
 class MarketListingOut(BaseModel):
     id: int
     seller_id: int
