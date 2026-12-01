@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app import models, schemas
@@ -484,29 +484,36 @@ def list_transactions(
 @router.get("/{user_id}")
 def get_user_profile(
     user_id: int,
+    response: Response,
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Получить публичный профиль игрока."""
-    target = db.query(models.User).filter(models.User.id == user_id).first()
-    if not target:
+    """Public identity and cosmetics, with a separate administrator-only ledger."""
+    target = db.get(models.User, user_id)
+    if target is None:
         raise HTTPException(404, "Пользователь не найден")
-    from datetime import datetime, timezone
-    now = datetime.now(timezone.utc)
-    last_seen = target.last_seen
-    is_online = bool(
-        last_seen and (now - last_seen.replace(tzinfo=timezone.utc)).total_seconds() < 300
-    )
-    return {
+    response.headers["Cache-Control"] = "private, no-store"
+    name = " ".join(part for part in (target.first_name, target.last_name) if part) or "Игрок"
+    loadout = db.query(models.UserSkinLoadout).filter_by(user_id=target.id).one_or_none()
+    profile = {
         "id": target.id,
         "first_name": target.first_name or "Игрок",
-        "username": target.username,
+        "name": name,
         "photo_url": target.photo_url,
         "role": target.role,
-        "balance": target.wallet.balance if target.wallet else 0,
-        "is_online": is_online,
-        "bp_level": _get_bp_level(db, target),
+        "skin_loadout": _loadout_to_out(db, loadout).model_dump(include=set(CHARACTER_SLOTS)),
+        "tree_loadout": {"equipped": sorted(saved_tree_codes(db, target.id))},
     }
+    if is_admin(user):
+        profile["stats"] = {
+            "balance": target.wallet.balance if target.wallet else 0,
+            "snowflakes": snowflake_balance(target),
+            "level": target.level,
+            "xp": target.xp,
+            "bp_level": _get_bp_level(db, target),
+        }
+    return profile
+
 
 @router.post("/transfer", response_model=schemas.UserOut)
 def transfer(
