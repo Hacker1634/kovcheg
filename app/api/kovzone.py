@@ -18,14 +18,14 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.api._helpers import require_open_section
-from app.auth import current_user
+from app.auth import current_user, require_admin
 from app.db import get_db
 from app.api.profile import _loadout_to_out
 from app.kovzone import ACTIONS, DT, ITEMS, MODES, WEAPONS, Match, Player
 from app.kovzone_world import world_payload
 
 router = APIRouter(prefix="/api/arcade/kovzone", tags=["kovzone"],
-                   dependencies=[Depends(require_open_section("arcade"))])
+                   dependencies=[Depends(require_admin), Depends(require_open_section("arcade"))])
 socket_router = APIRouter()
 logger = logging.getLogger(__name__)
 RECONNECT = 55

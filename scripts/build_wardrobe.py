@@ -72,6 +72,16 @@ def head(mesh, g):
              "n": "#d19a77", "m": "#976b5d", ".": SKIN}
 
     def paint(face, x, y, w, h):
+        if g is None:
+            return tones[look[y][x]] if face == "front" else SKIN
+        if g.finish == "crop":
+            if face == "top" or (face == "back" and y < 5) or (face in ("left", "right") and y < 3):
+                return g.primary
+            if face != "front":
+                return SKIN
+            if y < 2 or (y == 2 and x in (0, 1, 2, 6, 7)) or (y == 3 and x in (0, 7)):
+                return g.primary
+            return "#40373d" if look[y][x] == "B" else tones[look[y][x]]
         if face == "top":
             return g.detail if g.finish in ("beanie", "cap") and x in (0, w-1) else g.primary
         if face == "bottom":
@@ -220,7 +230,9 @@ def cape(mesh, g):
 
 
 def avatar_assets():
-    assets = {}
+    bald = Mesh()
+    head(bald, None)
+    assets = {"person_head_base": bald}
     makers = {"head": head, "torso": torso, "legs": legs, "feet": feet, "cape": cape}
     for g in COLLECTION:
         mesh = Mesh()
@@ -295,7 +307,7 @@ def main():
         path.unlink()
     for g in COLLECTION:
         thumbnail(thumbs/(g.code+".webp"), [assets[g.code]], yaw=pi+.14 if g.slot=="cape" else -.43)
-    defaults = [code for code in STARTER_CODES if "_cape_" not in code]
+    defaults = ["person_head_base", *(code for code in STARTER_CODES if "_cape_" not in code and "_head_" not in code)]
     thumbnail(thumbs/"person.webp", [assets[code] for code in ["person",*defaults]])
     print(f"{len(COLLECTION)} character pieces, {len(index)} meshes, {len(data):,} bytes uncompressed")
 

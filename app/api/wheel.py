@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timedelta
+from math import ceil
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.api._helpers import award_xp, ensure_wallet, prize_icon
-from app.auth import current_user
+from app.auth import current_user, is_admin
 from app.db import begin_game_write, get_db
 
 router = APIRouter(prefix="/api/wheel", tags=["wheel"])
@@ -71,24 +72,31 @@ def _pick_sector(sectors: list[dict]) -> tuple[int, dict]:
     raise HTTPException(status_code=503, detail="Не удалось выбрать сектор колеса")
 
 
-@router.get("/status")
-def status(user: models.User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+WHEEL_INTERVAL = timedelta(hours=24)
+
+
+def _next_spin(user: models.User, db: Session) -> tuple[datetime | None, int]:
+    if is_admin(user):
+        return None, 0
     last = (
-        db.query(models.WheelSpin)
+        db.query(models.WheelSpin.created_at)
         .filter(models.WheelSpin.user_id == user.id)
         .order_by(models.WheelSpin.created_at.desc())
         .first()
     )
-    can_spin = True
-    next_at: datetime | None = None
-    next_spin_seconds = 0
-    if last is not None and (datetime.utcnow() - last.created_at) < timedelta(hours=24):
-        can_spin = False
-        next_at = last.created_at + timedelta(hours=24)
-        next_spin_seconds = max(0, int((next_at - datetime.utcnow()).total_seconds()))
+    if last is None:
+        return None, 0
+    next_at = last.created_at + WHEEL_INTERVAL
+    seconds = max(0, ceil((next_at - datetime.utcnow()).total_seconds()))
+    return (next_at if seconds else None), seconds
+
+
+@router.get("/status")
+def status(user: models.User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    next_at, next_spin_seconds = _next_spin(user, db)
     sectors = _load_sectors(db)
     return {
-        "can_spin": can_spin,
+        "can_spin": next_spin_seconds == 0,
         "next_spin_at": next_at.isoformat() if next_at else None,
         "next_spin_seconds": next_spin_seconds,
         "sectors": [
@@ -108,13 +116,8 @@ def status(user: models.User = Depends(current_user), db: Session = Depends(get_
 @router.post("/spin")
 def spin(user: models.User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     begin_game_write(db)
-    last = (
-        db.query(models.WheelSpin)
-        .filter(models.WheelSpin.user_id == user.id)
-        .order_by(models.WheelSpin.created_at.desc())
-        .first()
-    )
-    if last is not None and (datetime.utcnow() - last.created_at) < timedelta(hours=24):
+    _, seconds = _next_spin(user, db)
+    if seconds:
         raise HTTPException(status_code=429, detail="Колесо доступно раз в сутки")
 
     sectors = _load_sectors(db)
@@ -170,6 +173,7 @@ def spin(user: models.User = Depends(current_user), db: Session = Depends(get_db
 
     return {
         "sector_index": idx,
+        "next_spin_seconds": 0 if is_admin(user) else int(WHEEL_INTERVAL.total_seconds()),
         "xp_to_coins": xp_to_coins,
         "result": schemas.SpinResult(
             prize_kind=sector["kind"],

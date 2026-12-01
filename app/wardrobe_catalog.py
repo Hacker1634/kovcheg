@@ -28,7 +28,7 @@ class Garment:
 
 
 COLLECTION = (
-    Garment("wardrobe_head_crop", "head", "Короткая стрижка", COMMON, "crop", "#292a32", "#674b42", True),
+    Garment("wardrobe_head_crop", "head", "Короткая стрижка", COMMON, "crop", "#292a32", "#343641", True),
     Garment("wardrobe_head_cap", "head", "Голубая кепка", COMMON, "cap", "#4278a4", "#223d59"),
     Garment("wardrobe_head_beanie", "head", "Молочная шапка", RARE, "beanie", "#e3d6bd", "#a99984"),
     Garment("wardrobe_head_hood", "head", "Капюшон «Полночь»", EPIC, "hood", "#383953", "#9a9abd"),
@@ -45,7 +45,7 @@ COLLECTION = (
     Garment("wardrobe_feet_hiking", "feet", "Походные ботинки", RARE, "boot", "#394746", "#a9b593"),
     Garment("wardrobe_feet_snow", "feet", "Ботинки «Иней»", EPIC, "trainer", "#303d66", "#9fc5db"),
     Garment("wardrobe_cape_k", "cape", "Белый плащ «К»", RARE, "letter", "#eee9dd", "#224d79", True),
-    Garment("wardrobe_cape_cube", "cape", "Красный плащ с кубом", EPIC, "cube", "#ad3749", "#fff1dd"),
+    Garment("wardrobe_cape_cube", "cape", "Плащ «Ковчег»", EPIC, "cube", "#ad3749", "#fff1dd"),
     Garment("wardrobe_cape_field", "cape", "Плащ хаки", COMMON, "plain", "#717654", "#a4a87d"),
     Garment("wardrobe_cape_ocean", "cape", "Синий плащ", COMMON, "plain", "#334e7c", "#607fa3"),
     Garment("wardrobe_cape_coal", "cape", "Графитовый плащ", COMMON, "plain", "#3b3b46", "#636375"),
