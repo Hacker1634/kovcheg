@@ -1,0 +1,37 @@
+[
+  {
+    "material": "land",
+    "author_source": "https://polyhaven.com/a/forrest_ground_01",
+    "license": "CC0 1.0"
+  },
+  {
+    "material": "road",
+    "author_source": "https://polyhaven.com/a/asphalt_03",
+    "license": "CC0 1.0"
+  },
+  {
+    "material": "wall",
+    "author_source": "https://polyhaven.com/a/concrete_wall_009",
+    "license": "CC0 1.0"
+  },
+  {
+    "material": "wood",
+    "author_source": "https://polyhaven.com/a/brown_planks_04",
+    "license": "CC0 1.0"
+  },
+  {
+    "material": "roof",
+    "author_source": "https://polyhaven.com/a/roof_tiles_14",
+    "license": "CC0 1.0"
+  },
+  {
+    "material": "sand",
+    "author_source": "https://polyhaven.com/a/aerial_sand",
+    "license": "CC0 1.0"
+  },
+  {
+    "material": "rock",
+    "author_source": "https://polyhaven.com/a/rock_wall_05",
+    "license": "CC0 1.0"
+  }
+]
