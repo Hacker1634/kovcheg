@@ -38,6 +38,7 @@ from app.config import get_settings
 from app.db import Base, SessionLocal, engine, session_scope
 from app.idempotency import protect_game_mutation
 from app.seed import migrate_icons, migrate_schema, seed
+from app.sweet_gifts import seed_sweet_gifts
 from app.tree_custom import seed_tree_catalog
 from app.winter_economy import seed_winter_catalog
 from app.winter_preview import preview_gate
@@ -56,6 +57,7 @@ async def lifespan(app: FastAPI):
         migrate_icons(db)
         seed_winter_catalog(db)
         seed_tree_catalog(db)
+        seed_sweet_gifts(db)
     # Warm up the embeddings model so the first assistant request isn't slow.
     try:
         from app.assistant.embedder import warmup

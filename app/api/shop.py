@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import models, schemas
@@ -13,6 +13,7 @@ from app.api.profile import (
 )
 from app.auth import current_user
 from app.db import begin_game_write, get_db
+from app.sweet_gifts import GIFT_CODES, gift_entries
 from app.winter_economy import spend_snowflakes
 
 router = APIRouter(prefix="/api/shop", tags=["shop"], dependencies=[Depends(require_open_section("koverna"))])
@@ -25,7 +26,7 @@ def list_categories(db: Session = Depends(get_db)) -> list[schemas.ItemCategoryO
     return [schemas.ItemCategoryOut(id=row.id, name=row.name, sort_order=row.sort_order) for row in rows]
 
 
-def available_kovboxes(db: Session):
+def available_box_products(db: Session):
     return (
         db.query(models.ShopProduct, models.LootboxPool)
         .join(models.LootboxPool, models.LootboxPool.item_id == models.ShopProduct.item_id)
@@ -51,29 +52,52 @@ def kovbox_star_odds(pool: models.LootboxPool) -> list[float]:
     return [weight * 100 / 100**LOOTBOX_TAPS for weight in weights]
 
 
-@router.get("/products", response_model=list[schemas.ShopKovboxOut])
-def list_products(db: Session = Depends(get_db)) -> list[schemas.ShopKovboxOut]:
-    rows = available_kovboxes(db).order_by(models.ShopProduct.id).all()
-    return [
-        schemas.ShopKovboxOut(
-            id=product.id, item=_item_to_out(product.item), price=product.price,
-            stock=product.stock, currency=pool.sale_currency, star_odds=kovbox_star_odds(pool),
-        )
-        for product, pool in rows
-    ]
+@router.get("/products", response_model=list[schemas.ShopKovboxOut | schemas.ShopSweetGiftOut])
+def list_products(db: Session = Depends(get_db)) -> list[schemas.ShopKovboxOut | schemas.ShopSweetGiftOut]:
+    rows = available_box_products(db).order_by(models.ShopProduct.id).all()
+    products = []
+    for product, pool in rows:
+        item = _item_to_out(product.item)
+        if pool.code in GIFT_CODES:
+            try:
+                entries = gift_entries(pool)
+            except HTTPException as error:
+                if error.status_code != 409:
+                    raise
+                continue
+            contents = schemas.SweetGiftContents(
+                count=pool.guaranteed_slots,
+                items=[_item_to_out(entry.item) for entry in entries],
+            )
+            products.append(schemas.ShopSweetGiftOut(
+                id=product.id, item=item, price=product.price, stock=product.stock,
+                currency=pool.sale_currency, gift_contents=contents,
+            ))
+        else:
+            products.append(schemas.ShopKovboxOut(
+                id=product.id, item=item, price=product.price, stock=product.stock,
+                currency=pool.sale_currency, star_odds=kovbox_star_odds(pool),
+            ))
+    return products
 
 
 @router.post("/buy", response_model=schemas.UserOut)
 def buy(
     payload: schemas.BuyRequest,
+    background: BackgroundTasks,
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> schemas.UserOut:
     begin_game_write(db)
-    row = available_kovboxes(db).filter(models.ShopProduct.id == payload.product_id).one_or_none()
+    if db.get_bind().dialect.name != "sqlite":
+        db.query(models.User).filter_by(id=user.id).with_for_update().one()
+    row = available_box_products(db).filter(models.ShopProduct.id == payload.product_id).with_for_update().one_or_none()
     if row is None:
-        raise HTTPException(status_code=404, detail="Ковбокс не найден")
+        raise HTTPException(status_code=404, detail="Товар не найден")
     product, pool = row
+    is_gift = pool.code in GIFT_CODES
+    if is_gift:
+        gift_entries(pool)
     currency = pool.sale_currency
     if product.price <= 0 or product.price > MAX_PRODUCT_PRICE or product.stock < -1:
         raise HTTPException(status_code=503, detail="Товар настроен некорректно")
@@ -112,8 +136,9 @@ def buy(
     from app.api.profile import _user_to_out  # avoid cycle at module load
     from app.notify import log_player_action
 
-    log_player_action(
-        "Покупка ковбокса", buyer_name,
+    background.add_task(
+        log_player_action,
+        "Покупка подарка" if is_gift else "Покупка ковбокса", buyer_name,
         f"{item_name} · {product_price} " + ("снежинок" if currency == "snowflakes" else "ковбаксов")
         + (f" · остаток {product_stock}" if product_stock >= 0 else ""),
     )

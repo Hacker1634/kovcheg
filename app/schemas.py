@@ -135,6 +135,15 @@ class ShopKovboxOut(ShopProductOut):
     star_odds: list[float]  # Final percentages, ordered from one to four stars.
 
 
+class SweetGiftContents(BaseModel):
+    count: int
+    items: list[ItemOut]
+
+
+class ShopSweetGiftOut(ShopProductOut):
+    gift_contents: SweetGiftContents
+
+
 class MarketListingOut(BaseModel):
     id: int
     seller_id: int
@@ -849,7 +858,7 @@ class LootboxOpenResult(BaseModel):
     request_id: str
     pool: LootboxPresentationOut
     rewards: list[LootboxRewardOut]
-    opening_mode: Literal["legacy_v1", "chest_v2", "choice_v2"] = "chest_v2"
+    opening_mode: Literal["legacy_v1", "chest_v2", "choice_v2", "sweet_gift"] = "chest_v2"
     choice_groups: list[LootboxChoiceGroupOut] = []
     finalized: bool = True
     replayed: bool = False

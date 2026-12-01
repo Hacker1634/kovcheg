@@ -13,6 +13,7 @@ from app.wardrobe import retired_character_item
 from app.wardrobe_catalog import CHARACTER_SLOTS, WARDROBE_CODES
 from app.access import FAILURE_FRAGMENTS_ENABLED, can_use_clicker, maintenance_sections, uses_limited_lootbox_stock
 from app.api._helpers import award_xp, ensure_wallet
+from app.sweet_gifts import GIFT_CODES, GIFT_MODE, gift_entries
 from app.winter_economy import SNOWFLAKE_CODE, snowflake_balance
 from app.auth import current_user, is_admin
 from app.db import begin_game_write, get_db
@@ -680,7 +681,8 @@ def request_inventory_item(
     if inv is None or inv.quantity < 1:
         raise HTTPException(status_code=400, detail="Нет предмета")
     item = inv.item
-    if item.lootbox_pool_code or item.code in {"box_fragment", "failure_fragment", SNOWFLAKE_CODE} or item.skin_slot:
+    if (item.lootbox_pool_code or item.code.startswith("sweet_prize_")
+            or item.code in {"box_fragment", "failure_fragment", SNOWFLAKE_CODE} or item.skin_slot):
         raise HTTPException(status_code=400, detail="Этот предмет нельзя получить через заявку")
     pending = (
         db.query(models.ItemClaimRequest.id)
@@ -736,6 +738,8 @@ def _validate_openable_pool(db: Session, pool: models.LootboxPool, user: models.
         raise HTTPException(403, f"Ковбокс доступен с уровня {pool.min_user_level}")
     if pool.max_user_level is not None and level > pool.max_user_level:
         raise HTTPException(403, f"Ковбокс доступен до уровня {pool.max_user_level}")
+    if pool.code in GIFT_CODES:
+        return gift_entries(pool)
     entries = [entry for entry in pool.entries if entry.is_active]
     if not entries:
         raise HTTPException(409, "В ковбоксе не настроены награды")
@@ -1292,8 +1296,9 @@ def _grant_reward_specs(
         if kind == "item":
             if reward_item is None:
                 raise HTTPException(409, "Предмет награды удалён")
-            reward_item = _resolved_reward_item(db, user, reward_item)
-            _decrement_limited_stock(db, user, reward_item, amount)
+            if pool.opening_mode != GIFT_MODE:
+                reward_item = _resolved_reward_item(db, user, reward_item)
+                _decrement_limited_stock(db, user, reward_item, amount)
             reward_inventory = db.query(models.InventoryItem).filter(
                 models.InventoryItem.user_id == user.id,
                 models.InventoryItem.item_id == reward_item.id,
@@ -1401,7 +1406,7 @@ def _opening_result(
             ))
         if len(options) == 2:
             choice_groups.append(schemas.LootboxChoiceGroupOut(index=index, options=options))
-    opening_mode = "chest_v2" if star_meta.get("star_sequence") else (
+    opening_mode = GIFT_MODE if pool_code in GIFT_CODES else "chest_v2" if star_meta.get("star_sequence") else (
         pool.opening_mode if pool else ("choice_v2" if choice_groups else "chest_v2")
     )
     return schemas.LootboxOpenResult(
@@ -1487,34 +1492,43 @@ def open_lootbox_for_user(
     if inventory is None or inventory.quantity < 1:
         raise HTTPException(409, "У вас нет этого ковбокса")
 
-    mechanics_pool = pool
-    if pool.code == "consolation":
-        bronze = db.query(models.LootboxPool).filter(models.LootboxPool.code == "common").one_or_none()
-        if bronze is not None:
-            mechanics_pool = bronze
-    if pool.code == "consolation":
-        # The consolation box always starts with one star, but every upgrade
-        # chance and low-star range comes directly from the Bronze box.
-        starting_stars = _lootbox_starting_stars(pool)
-        stars = starting_stars
-        star_sequence = []
-        for _ in range(LOOTBOX_TAPS):
-            if stars < 4 and secrets.randbelow(100) < _lootbox_upgrade_percent(mechanics_pool, stars):
-                stars += 1
-            star_sequence.append(stars)
+    if pool.code in GIFT_CODES:
+        reward_specs = []
+        for index in range(pool.guaranteed_slots):
+            entry = _weighted_pick(entries)
+            entries.remove(entry)
+            reward_specs.append(("item", 1, entry.item, index))
+        star_plan = {}
     else:
-        starting_stars, star_sequence = _roll_lootbox_stars(mechanics_pool)
-    final_stars = star_sequence[-1] if star_sequence else starting_stars
-    reward_entries = list(mechanics_pool.entries) if mechanics_pool is not pool else entries
-    try:
-        reward_spec = _roll_single_chest_reward(db, user, mechanics_pool, reward_entries, final_stars)
-    except _LootboxRewardUnavailable:
-        reward_spec = _replacement_chest_reward(db, user, mechanics_pool, reward_entries, final_stars)
-    star_plan = {
-        "starting_stars": starting_stars,
-        "star_sequence": star_sequence,
-        "final_stars": final_stars,
-    }
+        mechanics_pool = pool
+        if pool.code == "consolation":
+            bronze = db.query(models.LootboxPool).filter(models.LootboxPool.code == "common").one_or_none()
+            if bronze is not None:
+                mechanics_pool = bronze
+        if pool.code == "consolation":
+            # The consolation box always starts with one star, but every upgrade
+            # chance and low-star range comes directly from the Bronze box.
+            starting_stars = _lootbox_starting_stars(pool)
+            stars = starting_stars
+            star_sequence = []
+            for _ in range(LOOTBOX_TAPS):
+                if stars < 4 and secrets.randbelow(100) < _lootbox_upgrade_percent(mechanics_pool, stars):
+                    stars += 1
+                star_sequence.append(stars)
+        else:
+            starting_stars, star_sequence = _roll_lootbox_stars(mechanics_pool)
+        final_stars = star_sequence[-1] if star_sequence else starting_stars
+        reward_entries = list(mechanics_pool.entries) if mechanics_pool is not pool else entries
+        try:
+            reward_spec = _roll_single_chest_reward(db, user, mechanics_pool, reward_entries, final_stars)
+        except _LootboxRewardUnavailable:
+            reward_spec = _replacement_chest_reward(db, user, mechanics_pool, reward_entries, final_stars)
+        star_plan = {
+            "starting_stars": starting_stars,
+            "star_sequence": star_sequence,
+            "final_stars": final_stars,
+        }
+        reward_specs = [reward_spec]
 
     inventory.quantity -= 1
     if inventory.quantity == 0:
@@ -1537,7 +1551,7 @@ def open_lootbox_for_user(
     db.add(opening)
     db.flush()
 
-    _grant_reward_specs(db, user, pool, opening, [reward_spec])
+    _grant_reward_specs(db, user, pool, opening, reward_specs)
     db.commit()
     db.refresh(opening)
     db.refresh(user)

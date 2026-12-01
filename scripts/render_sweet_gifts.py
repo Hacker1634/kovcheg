@@ -6,7 +6,7 @@ from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 import numpy as np
 
 from build_custom_models import Mesh, add, box, color, ellipsoid, material, mul, norm
@@ -14,165 +14,259 @@ from build_wardrobe import FACES
 from render_winter_wheel import Renderer, LANCZOS
 
 GIFTS = {
-    # Bounds, corner bevel, top taper, grip span and rise, colorway, printed title
+    # Bounds, corner bevel, top taper, grip span and rise, colorway
     "classic": ((1.04,1.15,.66), .055,.25, (.245,.268,.031,.061),
-                ("#12366d","#336cb0","#e7f6ff","#eed192"), ("ЗИМНИЙ","ПОДАРОК")),
+                ("#12366d","#336cb0","#e7f6ff","#eed192")),
     "chocolate": ((1.38,.84,.83), .080,.037, (.282,.182,.042,.058),
-                   ("#3f1b23","#7e3c47","#fff0d4","#edbb70"), ("ШОКОЛАДНЫЙ","ПОДАРОК")),
+                   ("#3f1b23","#7e3c47","#fff0d4","#edbb70")),
     "snacks": ((1.06,1.18,.74), .070,.105, (.210,.205,.029,.074),
-                ("#12433b","#368772","#fff0ba","#eaba60"), ("ХРУСТЯЩИЙ","ПОДАРОК")),
+                ("#12433b","#368772","#fff0ba","#eaba60")),
     "large": ((1.27,1.31,.91), .085,.17, (.312,.281,.038,.084),
-               ("#6e1730","#c23c4f","#fff0cf","#eec579"), ("БОЛЬШОЙ","ПОДАРОК")),
+               ("#6e1730","#c23c4f","#fff0cf","#eec579")),
 }
 N = 768
-FONT_ROOT = Path("/usr/share/fonts/truetype/dejavu")
 
 
 def mix_color(a,b,amount):
-    return tuple(round(x+(y-x)*amount) for x,y in zip(color(a),color(b)))
+    first = color(a) if isinstance(a, str) else a
+    second = color(b) if isinstance(b, str) else b
+    return tuple(round(x+(y-x)*amount) for x,y in zip(first,second))
 
 
-def letterpress(draw,text,top,width,face,tint):
-    font_size = 100
-    while True:
-        font=ImageFont.truetype(str(FONT_ROOT/face),font_size)
-        left,_,right,_ = font.getbbox(text)
-        if right-left <= width:
-            break
-        font_size -= 2
-    x=(N-(right-left))/2-left
-    draw.text((x+1,top+3),text,font=font,fill="#0b182c")
-    draw.text((x,top),text,font=font,fill=tint)
-
-
-def snowflake(draw,x,y,r,tint):
+def snowflake(draw, x, y, radius, tint):
     for i in range(6):
-        a=i*tau/6
-        dx,dy=cos(a),sin(a)
-        draw.line(((x,y),(x+r*dx,y+r*dy)), fill=tint, width=max(1,round(r*.065)))
-        bx,by=x+.58*r*dx,y+.58*r*dy
+        angle = i*tau/6
+        dx, dy = cos(angle), sin(angle)
+        draw.line(((x,y),(x+radius*dx,y+radius*dy)), fill=tint, width=max(1,round(radius*.046)))
+        bx, by = x+.62*radius*dx, y+.62*radius*dy
         for direction in (-1,1):
-            t=a+direction*.75
-            draw.line(((bx,by),(bx+.29*r*cos(t),by+.29*r*sin(t))),fill=tint,width=max(1,round(r*.058)))
+            t = angle+direction*.75
+            draw.line(((bx,by),(bx+.26*radius*cos(t),by+.26*radius*sin(t))), fill=tint,
+                      width=max(1,round(radius*.045)))
 
 
-def fir(draw,x,y,h,c):
-    for i in range(3):
-        part=h*(i+3)/9
-        start=y+h*(.12+i*.22)
-        draw.polygon(((x,start-part*.65),(x-part*.74,start+part*.48),(x+part*.74,start+part*.48)),fill=c)
-
-
-def town(draw,tones):
-    base,middle,ink,foil=tones
-    draw.ellipse((469,394,610,535),fill=mix_color(foil,ink,.43))
-    draw.polygon(((0,625),(0,548),(144,485),(275,552),(361,518),(573,581),(768,506),(768,735),(0,735)),fill="#4b80ae")
-    draw.polygon(((0,704),(0,609),(218,573),(420,639),(606,553),(768,608),(768,735),(0,735)),fill="#b1d1e5")
-    for x,y,h in ((110,575,104),(169,565,88),(654,551,112),(609,583,85),(494,613,67)):
-        fir(draw,x,y,h,base)
-    for x,y,w in ((247,593,66),(333,618,93),(418,590,65),(519,639,54)):
-        draw.rectangle((x,y,x+w,y+65),fill="#203b59")
-        draw.polygon(((x-11,y+2),(x+w/2,y-44),(x+w+11,y+2)),fill=ink)
-        for k in (.24,.65):
-            draw.rounded_rectangle((x+w*k,y+21,x+w*k+12,y+41),radius=2,fill=foil)
-
-
-def cacao(draw,tones):
-    base,middle,ink,foil=tones
-    for x,y,rx,ry in ((275,590,112,64),(487,568,128,63),(421,648,119,51)):
-        draw.ellipse((x-rx,y-ry,x+rx,y+ry),fill="#351822",outline=foil,width=4)
-        for i in range(-2,3):
-            h=y+i*ry*.19
-            draw.arc((x-rx+10,h-ry*.38,x+rx-10,h+ry*.58),0,180,fill="#bc794e",width=4)
-        draw.ellipse((x-rx*.58,y-ry*.55,x-rx*.19,y-ry*.24),fill="#9a5945")
-    for x,y in ((191,512),(579,517),(553,652),(215,654)):
-        snowflake(draw,x,y,39,foil)
-
-
-def snacks(draw,tones):
-    _,middle,ink,foil=tones
-    for x,y in ((250,536),(473,588)):
-        draw.ellipse((x-98,y-52,x+16,y+60),outline="#d79841",width=22)
-        draw.ellipse((x-16,y-52,x+98,y+60),outline="#edbc5f",width=20)
-        draw.line(((x-50,y+25),(x+18,y-24),(x+47,y+44)),fill=foil,width=14)
-    rng=Random(81)
-    for x,y in ((229,665),(354,614),(447,680),(591,486)):
-        size=rng.randrange(30,49)
-        draw.rounded_rectangle((x-size,y-size,x+size,y+size),radius=9,fill="#daae61",outline=ink,width=3)
-        for ix in (-1,0,1):
-            for iy in (-1,0,1):
-                draw.ellipse((x+ix*12-2,y+iy*12-2,x+ix*12+2,y+iy*12+2),fill="#885e36")
-
-
-def winter_emblem(draw,tones):
-    base,middle,ink,foil=tones
-    x,y=384,557
-    for radius,weight in ((111,5),(100,2),(92,4)):
-        draw.ellipse((x-radius,y-radius,x+radius,y+radius),outline=foil,width=weight)
-    fir(draw,x,y-60,114,ink)
-    draw.rectangle((x-10,y+41,x+10,y+60),fill=foil)
-    for i in range(16):
-        a=i*tau/16
-        bx,by=x+130*cos(a),y+130*sin(a)
-        draw.ellipse((bx-5,by-5,bx+5,by+5),fill=foil)
-    for px,py,pr in ((166,570,43),(602,570,43),(237,441,30),(529,441,30)):
-        snowflake(draw,px,py,pr,ink)
-
-
-def artwork(code,face,tones,title):
-    base,middle,ink,foil=tones
-    pixels=np.empty((N,N,3),dtype=np.uint8)
-    rows,cols=np.ogrid[:N,:N]
-    halo=np.exp(-(((cols-N*.40)/(N*.66))**2+((rows-N*.31)/(N*.74))**2))
-    grain=np.random.default_rng(16+len(face)).normal(0,.72,(N,N))
-    for channel,(low,high) in enumerate(zip(color(base),color(middle))):
-        pixels[:,:,channel]=np.clip(low+(high-low)*halo+grain,0,255)
-    image=Image.fromarray(pixels,"RGB")
-    draw=ImageDraw.Draw(image)
-    if face in ("top","bottom"):
-        for margin in range(40,350,48):
-            draw.rounded_rectangle((margin,margin,N-margin,N-margin),radius=22,outline=middle,width=3)
-        return image
-    rng=Random(2256+len(code)*31+len(face))
-    for _ in range(105):
-        x,y=rng.randint(35,734),rng.randint(33,735)
-        r=rng.choice((1,2,3,5))
-        draw.ellipse((x-r,y-r,x+r,y+r),fill=mix_color(middle,ink,rng.uniform(.31,.77)))
-
-    accent=mix_color(middle,foil,.77)
-    if face=="front":
-        draw.rounded_rectangle((34,38,734,728),radius=34,outline=foil,width=6)
-        draw.rounded_rectangle((46,50,722,715),radius=25,outline=accent,width=2)
-        for x in (100,668):
-            snowflake(draw,x,108,32,foil)
-        first,second=title
-        font="DejaVuSans-Bold.ttf" if code=="snacks" else "DejaVuSerif-Bold.ttf"
-        letterpress(draw,first,145,592,font,foil)
-        letterpress(draw,second,245,555,font,ink)
-        draw.line((210,374,558,374),fill=foil,width=3)
-        {"classic":town,"chocolate":cacao,"snacks":snacks,"large":winter_emblem}[code](draw,tones)
+def candy(size, style):
+    canvas = Image.new("RGBA", (256, 256))
+    draw = ImageDraw.Draw(canvas)
+    if style in ("ribbon", "caramel", "berry", "marshal", "gummy", "drops"):
+        hues = {
+            "ribbon": ("#c85176","#f3a5bf","#fff0de"),
+            "caramel": ("#af6135","#efa65e","#ffe3ae"),
+            "berry": ("#712d92","#cc71be","#ffb5d3"),
+            "marshal": ("#d879a8","#ffb0ca","#fff0e3"),
+            "gummy": ("#3b8f79","#84cc9d","#dbefa2"),
+            "drops": ("#366dab","#73b5ec","#cbeafb"),
+        }
+        deep, mid, light = hues[style]
+        if style in ("ribbon", "caramel", "berry"):
+            for wing in (-1, 1):
+                def reflect(points):
+                    return [(128 + wing*x, y) for x, y in points]
+                draw.polygon(reflect(((43,117),(105,84),(117,105),(110,121),(120,142),(109,167),(44,139))),
+                             fill=deep)
+                draw.polygon(reflect(((51,121),(109,90),(102,109),(74,126),(111,117),(106,131),(62,135))),
+                             fill=mid)
+                draw.line(reflect(((58,124),(95,111),(104,105))), fill=light, width=3)
+            draw.ellipse((63,78,193,179),fill=deep,outline=light,width=3)
+            for i in range(10):
+                draw.ellipse((68+i,83+i,188-i,172-i),fill=mix_color(deep,mid,.76+i*.019))
+            for rise in (0,15,30):
+                draw.arc((80,87+rise,182,154+rise),189,315,fill=light,width=4)
+        else:
+            for i in range(26, -1, -1):
+                tint = mix_color(deep,mid,1-i/32)
+                draw.rounded_rectangle((47+i//3,61+i,211-i//3,160+i),radius=38,fill=tint)
+            draw.rounded_rectangle((52,59,206,149),radius=37,fill=mid)
+            draw.rounded_rectangle((61,65,194,139),radius=34,outline=light,width=4)
+            for x in range(73,186,12):
+                draw.arc((x,63,x+29,148),80,245,fill=mix_color(mid,light,.59),width=3)
+    elif style in ("cocoa", "wafer", "praline", "buttons", "nougat"):
+        if style == "buttons":
+            for x,y,col in ((85,127,"#96736b"),(150,133,"#785746"),(121,87,"#ba7662")):
+                draw.ellipse((x-40,y-24,x+42,y+32),fill="#442422")
+                draw.ellipse((x-40,y-30,x+42,y+21),fill=col,outline="#e4a77d",width=2)
+                draw.arc((x-34,y-25,x+35,y+18),200,318,fill="#f3bd94",width=4)
+        elif style == "praline":
+            for i in range(30, -1, -1):
+                draw.rounded_rectangle((51,72+i,204,174+i),radius=45,
+                                       fill=mix_color("#3e1e1e","#8c4838",1-i/36))
+            draw.ellipse((53,58,203,169),fill="#8d4a39",outline="#d79871",width=3)
+            for k in range(4):
+                draw.arc((55+k*9,65+k*7,199-k*3,170-k*7),195,340,fill="#e1a36f",width=3)
+        else:
+            deep,mid,highlight = ("#4c2624","#884a39","#cd8a62")
+            if style == "wafer":
+                deep,mid,highlight = ("#81492a","#cc8f4b","#f3c387")
+            if style == "nougat":
+                deep,mid,highlight = ("#60322c","#a95d46","#f3c58f")
+            draw.polygon(((32,86),(157,55),(223,114),(223,142),(99,178),(32,118)),fill=deep)
+            draw.polygon(((32,86),(157,55),(223,114),(99,149)),fill=mid,outline=highlight,width=3)
+            for j in range(3):
+                for i in range(2):
+                    x=44+j*40+i*28
+                    y=87-j*10+i*27
+                    draw.polygon(((x,y),(x+32,y-8),(x+57,y+14),(x+25,y+23),
+                                  (x+25,y+29),(x,y+6)),fill=deep)
+                    shaped=((x,y),(x+31,y-8),(x+56,y+13),(x+25,y+22))
+                    draw.polygon(shaped,fill=mid,outline=highlight,width=2)
+            draw.line(((40,109),(98,162),(215,130)),fill=highlight,width=3)
     else:
-        draw.rounded_rectangle((51,54,717,714),radius=31,outline=accent,width=6)
-        count=4 if face=="back" else 3
-        for i in range(count):
-            y=(i+1)*N/(count+1)
-            for x in range(130,690,128):
-                if code=="snacks":
-                    draw.polygon(((x-18,y),(x,y-18),(x+18,y),(x,y+18)),outline=accent)
-                else:
-                    snowflake(draw,x,y,24 if face=="back" else 31,accent)
-        for y in (95,671):
-            draw.line((104,y,N-104,y),fill=foil,width=4)
+        rng = Random({"pretzel":32,"cracker":42,"chips":52,"popcorn":62,"sticks":72}.get(style,82))
+        if style == "pretzel":
+            wire = Image.new("L", canvas.size)
+            path = ImageDraw.Draw(wire)
+            path.arc((40,72,148,177),170,475,fill=255,width=20)
+            path.arc((108,72,216,177),65,372,fill=255,width=20)
+            path.line(((62,152),(162,89),(192,149),(93,102)),fill=255,width=16,joint="curve")
+            shadow = Image.new("RGBA", canvas.size, "#8b4627")
+            canvas.paste(shadow,(0,4),wire)
+            canvas.paste(Image.new("RGBA",canvas.size,"#d59647"),(0,0),wire)
+            gloss = ImageDraw.Draw(canvas)
+            for _ in range(52):
+                x,y = rng.randrange(45,212),rng.randrange(76,174)
+                if wire.getpixel((x,y)):
+                    gloss.rounded_rectangle((x,y,x+3,y+1),radius=1,fill="#ffdfa1")
+        elif style in ("cracker", "sticks"):
+            for i in range(3):
+                inset = 11*i
+                rect=(52+inset,69+inset,184+inset,153+inset)
+                if style == "sticks":
+                    rect=(46+inset,89+20*i,191+inset,104+20*i)
+                draw.rounded_rectangle((rect[0],rect[1]+6,rect[2],rect[3]+6),radius=8,fill="#a35f2c")
+                draw.rounded_rectangle(rect,radius=8,fill="#dbab60",outline="#f7cf8b",width=3)
+                for _ in range(19):
+                    x,y=rng.randint(rect[0]+8,rect[2]-7),rng.randint(rect[1]+4,rect[3]-3)
+                    draw.ellipse((x,y,x+2,y+2),fill="#aa6939")
+        elif style == "popcorn":
+            for x,y,r in ((82,128,38),(161,133,39),(121,87,42)):
+                for a in range(0,6):
+                    angle=a*tau/6
+                    u,v=x+cos(angle)*r*.49,y+sin(angle)*r*.43
+                    draw.ellipse((u-r*.67,v-r*.53,u+r*.67,v+r*.53),fill="#e0a960",outline="#f0bc78",width=2)
+                    draw.ellipse((u-r*.64,v-r*.65,u+r*.57,v+r*.39),fill="#ffe4a8")
+                draw.ellipse((x-14,y-10,x+12,y+11),fill="#c68440")
+        else:
+            for x,y in ((118,128),(136,97)):
+                points = [(x+cos(i*tau/96)*(75+5*sin(i*.93)),y+sin(i*tau/96)*(38+5*cos(i*.62))) for i in range(96)]
+                draw.polygon(points,fill="#eeb762",outline="#ffe49f",width=3)
+                for w in range(-2,3):
+                    draw.arc((x-60,y-23+w*9,x+60,y+16+w*9),2,178,fill="#c48040",width=2)
+    crop = canvas.crop(canvas.getbbox())
+    crop.thumbnail((size, size), LANCZOS)
+    return crop
+
+
+def emblem(size, code):
+    image = Image.new("RGBA", (size,size))
+    draw = ImageDraw.Draw(image)
+    x = y = size/2
+    radius = size*.41
+    if code == "north":
+        base,mid,foil = "#152e59","#edf8fd","#96d5ef"
+    else:
+        base,mid,foil = "#81283d","#fff1d2","#edbb70"
+    draw.ellipse((x-radius,y-radius,x+radius,y+radius),fill=base,outline=foil,width=max(2,size//41))
+    inner=radius*.86
+    draw.ellipse((x-inner,y-inner,x+inner,y+inner),outline=foil,width=max(1,size//97))
+    if code=="north":
+        snowflake(draw,x,y,radius*.62,mid)
+    else:
+        for i in range(24):
+            a=i*tau/24
+            rr=radius*(.54 if i%2==0 else .30)
+            if i==0:
+                points=[]
+            points.append((x+cos(a)*rr,y+sin(a)*rr))
+        draw.polygon(points,fill=mid,outline=foil,width=max(1,size//72))
     return image
 
 
-def coated_shell(mesh, code, dims, radius, taper, tones, title):
+def place(image, motif, x, y, angle=0):
+    if angle:
+        motif=motif.rotate(angle, resample=getattr(Image, "Resampling", Image).BICUBIC, expand=True)
+    image.paste(motif,(round(x-motif.width/2),round(y-motif.height/2)),motif)
+
+
+def artwork(code,face,tones):
+    base,middle,ink,foil=tones
+    grid_y,grid_x=np.ogrid[:N,:N]
+    halo=np.exp(-(((grid_x-N*.42)/(N*.62))**2+((grid_y-N*.34)/(N*.69))**2))
+    texture=np.sin(grid_x*3.1)*np.sin(grid_y*3.1)*.52
+    texture=texture+np.random.default_rng(len(face)*41+len(code)).normal(0,.64,(N,N))
+    pixels=np.empty((N,N,3),dtype=np.uint8)
+    for channel,(low,high) in enumerate(zip(color(base),color(middle))):
+        pixels[:,:,channel]=np.clip(low+(high-low)*halo+texture,0,255)
+    image=Image.fromarray(pixels,"RGB")
+    draw=ImageDraw.Draw(image)
+    rng=Random(len(code)*63+len(face))
+    accent=mix_color(middle,foil,.65)
+    fine=mix_color(middle,ink,.38)
+    for _ in range(380):
+        x,y=rng.randrange(24,745),rng.randrange(24,745)
+        r=rng.choice((1,1,1,2,3))
+        draw.ellipse((x-r,y-r,x+r,y+r),fill=mix_color(middle,fine,rng.uniform(.25,.78)))
+
+    if code=="large":
+        for margins,width in ((29,7),(48,2),(61,2)):
+            draw.rounded_rectangle((margins,margins,N-margins,N-margins),radius=37,outline=accent,width=width)
+        draw.rounded_rectangle((329,0,439,N),radius=8,fill=mix_color(base,foil,.40))
+        for i in range(334,435):
+            draw.line((i,0,i,N),fill=mix_color(foil,ink,.46*sin(pi*(i-334)/100)))
+        for x in (347,421):
+            draw.line((x,0,x,N),fill=foil,width=3)
+        if face=="front":
+            place(image,emblem(337,"solstice"),384,382)
+            for x,y,r in ((167,180,60),(603,182,58),(170,598,61),(590,600,62)):
+                snowflake(draw,x,y,r,ink)
+        elif face!="bottom":
+            for x,y in ((172,191),(594,191),(175,578),(593,578)):
+                snowflake(draw,x,y,48,accent)
+        return image
+
+    for margin,width in ((35,7),(49,2)):
+        draw.rounded_rectangle((margin,margin,N-margin,N-margin),radius=36,outline=accent,width=width)
+    for x,y in ((112,117),(656,117),(112,651),(656,651)):
+        if code=="chocolate":
+            draw.polygon(((x,y-24),(x+26,y),(x,y+24),(x-26,y)),outline=foil,width=3)
+        else:
+            snowflake(draw,x,y,32,foil)
+    if face == "front":
+        key = {"classic": (("caramel",188,285,182,30),("ribbon",384,375,429,-18),("marshal",584,531,195,27)),
+               "chocolate": (("buttons",553,214,178,15),("cocoa",405,373,440,-17),("wafer",230,542,225,19)),
+               "snacks": (("chips",516,299,295,-16),("pretzel",339,394,344,19),("cracker",490,547,192,-28))}
+        draw.ellipse((124,126,644,646),outline=fine,width=3)
+        draw.ellipse((151,153,617,619),outline=accent,width=3)
+        for style,x,y,s,a in key[code]:
+            place(image,candy(s,style),x,y,a)
+    elif face in ("back", "left", "right"):
+        key={"classic":"ribbon","chocolate":"cocoa","snacks":"pretzel"}
+        motif=candy(89,key[code])
+        for i in range(3):
+            y=(i+1)*N/4
+            for x in (171,384,597):
+                place(image,motif,x,y,22*(-1 if i%2==0 else 1))
+    else:
+        for x in (266,502):
+            snowflake(draw,x,384,53,accent)
+    return image
+
+
+def reward_icons(target):
+    for code in ("caramel","berry","marshal","gummy","drops","cocoa","wafer","praline","buttons","nougat",
+                 "pretzel","cracker","chips","popcorn","sticks","north","solstice"):
+        image=Image.new("RGBA",(192,192))
+        art=emblem(180,code) if code in ("north","solstice") else candy(162,code)
+        place(image,art,96,96)
+        image.save(target/f"prize-{code}.webp",quality=95,method=6)
+
+
+def coated_shell(mesh, code, dims, radius, taper, tones):
     half=tuple(size/2 for size in dims)
     for name,n,u,v in FACES:
         cols,rows={
             "front":(216,218), "back":(108,124), "top":(56,44), "bottom":(32,28),
         }.get(name,(77,132))
-        image=artwork(code,name,tones,title).resize((cols+1,rows+1),LANCZOS)
+        image=artwork(code,name,tones).resize((cols+1,rows+1),LANCZOS)
         ink=np.asarray(image)
         offset=len(mesh.vertices)
         for j in range(rows+1):
@@ -254,9 +348,9 @@ def seals(mesh,dims,tones,code):
 
 
 def carton(code,spec):
-    dims,radius,taper,handle,tones,title=spec
+    dims,radius,taper,handle,tones=spec
     m=Mesh()
-    coated_shell(m,code,dims,radius,taper,tones,title)
+    coated_shell(m,code,dims,radius,taper,tones)
     grip(m,dims[1]*.5-.016,handle,tones,code)
     seals(m,dims,tones,code)
     y=[p[1] for p,_,_ in m.vertices]
@@ -271,6 +365,7 @@ def main():
     args=parser.parse_args()
     target=args.release/"media"/"sweet-gifts"
     target.mkdir(exist_ok=True)
+    reward_icons(target)
     with TemporaryDirectory() as working:
         folder=Path(working)
         source=(args.release/"games"/"kovbox-view.js").read_text()
