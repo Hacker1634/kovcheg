@@ -12,29 +12,29 @@
     } catch (_) {}
   </script>
   <title>Ковчег</title>
-    <link rel="license" href="/static/releases/winter-2026-r62/media/casino/credits.txt">
+    <link rel="license" href="/static/releases/winter-2026-r63/media/casino/credits.txt">
   <template id="kov-release-styles">
   <link rel="stylesheet" href="/static/style.css?v=288">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/winter.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/winter-opening-0112.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/pig-overhang-v2.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/appearance.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/frozen-glass.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/station-layout.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/final-polish.css?dock=2">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/holiday.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/courier.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/snow-arena.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/thin-ice.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/polar-express.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/mobile-window.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/casino.css?layout=2">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/casino-fx.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/kovbox-stage.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/inventory.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/custom-3d.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/kovzone.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r62/entry.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/winter.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/winter-opening-0112.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/pig-overhang-v2.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/appearance.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/frozen-glass.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/station-layout.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/final-polish.css?dock=2">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/holiday.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/courier.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/snow-arena.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/thin-ice.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/polar-express.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/mobile-window.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/casino.css?layout=2">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/casino-fx.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/kovbox-stage.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/inventory.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/custom-3d.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/kovzone.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r63/entry.css">
   </template>
   <style id="kov-entry-fallback">
     #entry-screen { position: fixed; inset: 0; display: grid; place-items: center; z-index: 500; background: #0d1733; }
@@ -46,7 +46,7 @@
     window.kovAssetCacheReady = (async () => {
       if (!navigator.serviceWorker || !window.caches) return false;
       const workers = navigator.serviceWorker;
-      const url = new URL("/asset-worker.js?release=winter-2026-r62", location.href);
+      const url = new URL("/asset-worker.js?release=winter-2026-r63", location.href);
       const ready = () => workers.controller?.scriptURL === url.href;
       if (ready()) return true;
       return new Promise(resolve => {
@@ -67,7 +67,7 @@
       const styles = document.getElementById("kov-release-styles").content;
       const app = document.createElement("link");
       app.rel = "modulepreload";
-      app.href = "/static/releases/winter-2026-r62/app.js?opening=0112";
+      app.href = "/static/releases/winter-2026-r63/app.js?opening=0112";
       document.head.appendChild(app);
       return Promise.all([...styles.querySelectorAll("link")].map(link => new Promise(resolve => {
         link.onload = link.onerror = resolve;
@@ -123,7 +123,7 @@
   <script type="module">
     try {
       await window.kovStylesReady;
-      await import("/static/releases/winter-2026-r62/app.js?opening=0112");
+      await import("/static/releases/winter-2026-r63/app.js?opening=0112");
       document.getElementById("kov-entry-fallback")?.remove();
     } catch (error) {
       const retry = document.createElement("button");

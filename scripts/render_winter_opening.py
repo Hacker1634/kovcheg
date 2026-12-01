@@ -30,7 +30,7 @@ uniform bool portrait;
 void main() {
   float loop = time * 6.2831853;
   float forestEnd = portrait ? .53 : .50;
-  float forestStart = portrait ? .14 : -.15;
+  float forestStart = portrait ? .045 : -.15;
   float crown = smoothstep(forestStart,forestStart+.09,uv.y)
     * (1.-smoothstep(forestEnd-.19,forestEnd,uv.y));
   // The cover art stays registered everywhere except within the canopy.
@@ -38,12 +38,12 @@ void main() {
     /vec2(portrait ? .30 : .175,portrait ? .145 : .21)));
   vec2 drift = vec2(sin(loop + uv.x*9. + uv.y*3.) +
     .38*sin(loop*2. - uv.x*16. + uv.y*10.), .22*sin(loop - uv.x*13.));
-  vec3 base = texture(plate,uv + drift * crown * chest * vec2(.0031,.0013)).rgb;
+  vec3 base = texture(plate,uv + drift * crown * chest * vec2(portrait ? .0100 : .0082,.0027)).rgb;
   float cloudA = texture(clouds,vec2(uv.x*1.35 - time,uv.y * 2.4 + .04)).r;
   float cloudB = texture(clouds,vec2(uv.x*1.84 - time + .37,uv.y * 3.2 + .61)).r;
-  float sky = 1. - smoothstep(portrait ? .12 : .04,portrait ? .36 : .28,uv.y);
-  float veil = smoothstep(.36,.79,cloudA*.70+cloudB*.30) * sky * .24;
-  base = mix(base,vec3(.17,.247,.322),veil);
+  float sky = 1. - smoothstep(portrait ? .14 : .06,portrait ? .38 : .32,uv.y);
+  float veil = smoothstep(.34,.73,cloudA*.70+cloudB*.30) * sky * .36;
+  base = mix(base,vec3(.18,.255,.34),veil);
   vec2 fromLight = (uv - vec2(.49,portrait ? .52 : .51))
     / vec2(portrait ? .32 : .20,.235);
   float spill = exp(-2.2 * dot(fromLight,fromLight));
