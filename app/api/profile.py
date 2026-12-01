@@ -16,7 +16,7 @@ from app.api._helpers import award_xp, ensure_wallet
 from app.winter_economy import SNOWFLAKE_CODE, snowflake_balance
 from app.auth import current_user, is_admin
 from app.db import begin_game_write, get_db
-from app.tree_custom import TREE_CODES, saved_tree_codes, tree_catalog
+from app.tree_custom import TREE_CODES, TREE_KOVBOX_CODES, saved_tree_codes, tree_catalog
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
 MOSCOW_TZ = ZoneInfo("Europe/Moscow")
@@ -340,6 +340,8 @@ def set_tree_decoration(
         db.query(models.User.id).filter_by(id=user.id).with_for_update().one()
     equipped = saved_tree_codes(db, user.id)
     if payload.equipped:
+        if payload.code in TREE_KOVBOX_CODES:
+            equipped.difference_update(TREE_KOVBOX_CODES)
         equipped.add(payload.code)
     else:
         equipped.discard(payload.code)

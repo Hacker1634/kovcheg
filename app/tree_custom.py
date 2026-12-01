@@ -10,6 +10,7 @@ from app import models
 
 CATALOG = tuple(json.loads(Path(__file__).with_name("tree_catalog.json").read_text(encoding="utf-8")))
 TREE_CODES = {entry["code"] for entry in CATALOG}
+TREE_KOVBOX_CODES = {entry["code"] for entry in CATALOG if entry["group"] == "Ковбоксы"}
 LEGACY_SLOTS = ("tree_garland", "tree_toys", "tree_snow", "tree_gifts")
 
 
@@ -22,6 +23,9 @@ def seed_tree_catalog(db: Session) -> None:
                 code=code, name=entry["name"], rarity=entry["rarity"], category="Кастом",
                 icon="/static/img/ui/box.svg", can_gift=False, can_activate=False,
             ))
+        elif code in TREE_KOVBOX_CODES:
+            existing[code].name = entry["name"]
+            existing[code].rarity = entry["rarity"]
         elif code == "tree_bauble_cube" and existing[code].name == "Шар «Белый куб»":
             existing[code].name = entry["name"]
 
@@ -29,7 +33,9 @@ def seed_tree_catalog(db: Session) -> None:
 def saved_tree_codes(db: Session, user_id: int) -> set[str]:
     arrangement = db.get(models.UserTreeLoadout, user_id)
     if arrangement is not None:
-        return TREE_CODES.intersection(arrangement.decorations or ())
+        equipped = TREE_CODES.intersection(arrangement.decorations or ())
+        boxes = sorted(equipped.intersection(TREE_KOVBOX_CODES))
+        return equipped.difference(boxes[1:])
     old = db.query(models.UserSkinLoadout).filter_by(user_id=user_id).one_or_none()
     if not old:
         return set()

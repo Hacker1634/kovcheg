@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import asyncio
+from html import escape
 import json
 import math
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 
 from fastapi import APIRouter, Depends, HTTPException
+from starlette.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app import games_checkers as checkers
 from app import models, schemas
+from app.access import is_section_closed
+from app.api import arena, thin_ice, polar_express
 from app.auth import current_user
 from app.config import get_settings
 from app.db import begin_game_write, get_db
@@ -18,7 +24,17 @@ router = APIRouter(prefix="/api/game", tags=["game"])
 MSK = timezone(timedelta(hours=3))
 ONLINE_WINDOW = timedelta(minutes=2)
 
-GAME_NAMES = {"tictactoe": "Крестики-нолики", "checkers": "Шашки", "pingpong": "Пинг-понг"}
+ROOM_GAMES = {
+    "arena": (arena.hub, "teams"),
+    "ice": (thin_ice.hub, thin_ice.MODE),
+    "train": (polar_express.hub, polar_express.MODE),
+}
+GAME_NAMES = {
+    "tictactoe": "Крестики-нолики", "checkers": "Шашки", "pingpong": "Пинг-понг",
+    "arena": "Фрост-пост", "ice": "Хрустопад", "train": "Полярный экспресс",
+}
+INVITE_COOLDOWN = timedelta(minutes=1)
+INVITE_LIFETIME = timedelta(minutes=10)
 PONG_WIN_SCORE = 5
 SUPPORTED_GAMES = frozenset(GAME_NAMES)
 
@@ -79,6 +95,96 @@ def _session_view(session: models.GameSession, user: models.User, db: Session) -
 
 # ----------------------------- Приглашения -----------------------------
 
+subscribers: dict[int, set[tuple[asyncio.AbstractEventLoop, asyncio.Event]]] = {}
+subscriber_lock = Lock()
+
+
+def _publish(user_id: int) -> bool:
+    with subscriber_lock:
+        listeners = tuple(subscribers.get(user_id, ()))
+    notified = False
+    for loop, event in listeners:
+        try:
+            loop.call_soon_threadsafe(event.set)
+        except RuntimeError:
+            continue
+        notified = True
+    return notified
+
+
+@router.get("/events")
+async def invite_events(user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    # Do not keep a request database transaction open for the life of a stream.
+    user_id = user.id
+    db.close()
+    signal = asyncio.Event()
+    observer = (asyncio.get_running_loop(), signal)
+
+    async def stream():
+        with subscriber_lock:
+            subscribers.setdefault(user_id, set()).add(observer)
+        try:
+            yield "data: refresh\n\n"
+            while True:
+                try:
+                    await asyncio.wait_for(signal.wait(), timeout=18)
+                except asyncio.TimeoutError:
+                    yield ": heartbeat\n\n"
+                else:
+                    signal.clear()
+                    yield "data: refresh\n\n"
+        finally:
+            with subscriber_lock:
+                listeners = subscribers[user_id]
+                listeners.discard(observer)
+                if not listeners:
+                    del subscribers[user_id]
+
+    return StreamingResponse(
+        stream(), media_type="text/event-stream",
+        headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+def _send_invite(game: str, user: models.User, recipient: models.User, db: Session):
+    if game in ROOM_GAMES and any(is_section_closed(player, "arcade") for player in (user, recipient)):
+        raise HTTPException(403, "Игры временно недоступны для одного из участников")
+    if db.get_bind().dialect.name != "sqlite":
+        db.query(models.User.id).filter_by(id=user.id).with_for_update().one()
+    pair = db.query(models.GameInvite).filter(
+        models.GameInvite.from_user_id == user.id, models.GameInvite.to_user_id == recipient.id,
+    )
+    now = models.now_utc()
+    recent = pair.filter(models.GameInvite.created_at > now - INVITE_COOLDOWN).order_by(
+        models.GameInvite.created_at.desc()
+    ).first()
+    if recent:
+        seconds = max(1, math.ceil((recent.created_at + INVITE_COOLDOWN - now).total_seconds()))
+        raise HTTPException(429, f"Этому игроку можно отправить приглашение через {seconds} сек.",
+                            headers={"Retry-After": str(seconds)})
+    pair.filter(models.GameInvite.status == "pending").update({"status": "cancelled"}, synchronize_session=False)
+    invite = models.GameInvite(from_user_id=user.id, to_user_id=recipient.id, game=game,
+                               status="pending", created_at=now)
+    db.add(invite)
+    db.flush()
+    invite_id = invite.id
+    name = escape(user.first_name or "Игрок")
+    telegram_id = recipient.telegram_id
+    recipient_id = recipient.id
+    db.commit()
+
+    delivered = "app"
+    if not _publish(recipient_id):
+        from app.notify import notify_user_bg
+        notify_user_bg(
+            telegram_id,
+            f"<b>{name}</b> приглашает в «<b>{GAME_NAMES[game]}</b>».\nОткройте Ковчег, чтобы принять приглашение.",
+            web_app_url=get_settings().public_url,
+        )
+        delivered = "telegram"
+    return {"id": invite_id, "status": "pending", "delivered": delivered}
+
+
 @router.post("/invite")
 def send_invite(
     payload: schemas.GameInviteRequest,
@@ -90,39 +196,10 @@ def send_invite(
         raise HTTPException(400, "Неизвестная игра")
     if payload.to_user_id == user.id:
         raise HTTPException(400, "Нельзя пригласить самого себя")
-    to_user = db.query(models.User).filter(models.User.id == payload.to_user_id).first()
-    if not to_user:
+    recipient = db.get(models.User, payload.to_user_id)
+    if recipient is None:
         raise HTTPException(404, "Игрок не найден")
-
-    # Закрываем прежние свои pending-приглашения этому игроку (чтобы не плодить).
-    db.query(models.GameInvite).filter(
-        models.GameInvite.from_user_id == user.id,
-        models.GameInvite.to_user_id == to_user.id,
-        models.GameInvite.status == "pending",
-    ).update({"status": "cancelled"}, synchronize_session=False)
-
-    invite = models.GameInvite(
-        from_user_id=user.id, to_user_id=to_user.id, game=payload.game, status="pending"
-    )
-    db.add(invite)
-    db.commit()
-    db.refresh(invite)
-
-    game_name = GAME_NAMES.get(payload.game, payload.game)
-    # Оффлайн-игроку — сразу пуш в Telegram. Онлайн увидит приглашение в приложении (поллер).
-    delivered = "app"
-    if not _is_online(to_user):
-        from app.notify import notify_user_bg
-        settings = get_settings()
-        notify_user_bg(
-            to_user.telegram_id,
-            f"⚔️ <b>{user.first_name}</b> вызывает вас на бой в «<b>{game_name}</b>»!\n"
-            f"Откройте Ковчег, чтобы принять вызов.",
-            web_app_url=settings.public_url,
-        )
-        delivered = "telegram"
-
-    return {"id": invite.id, "status": "pending", "delivered": delivered}
+    return _send_invite(payload.game, user, recipient, db)
 
 
 @router.get("/state")
@@ -133,7 +210,8 @@ def game_state(
     """Лёгкий эндпоинт для глобального поллера: входящие приглашения + активные сессии."""
     invites = (
         db.query(models.GameInvite)
-        .filter(models.GameInvite.to_user_id == user.id, models.GameInvite.status == "pending")
+        .filter(models.GameInvite.to_user_id == user.id, models.GameInvite.status == "pending",
+                models.GameInvite.created_at >= models.now_utc() - INVITE_LIFETIME)
         .order_by(models.GameInvite.created_at.desc())
         .all()
     )
@@ -141,10 +219,25 @@ def game_state(
         db.query(models.GameSession)
         .filter(
             (models.GameSession.player_x_id == user.id) | (models.GameSession.player_o_id == user.id),
-            models.GameSession.status == "playing",
+            (models.GameSession.status == "playing") | (
+                (models.GameSession.status == "room")
+                & (models.GameSession.created_at >= models.now_utc() - INVITE_LIFETIME)
+            ),
         )
+        .order_by(models.GameSession.id.desc())
         .all()
     )
+    active_sessions = []
+    for session in sessions:
+        room = None
+        if session.status == "room":
+            room = json.loads(session.state)["room"]
+            hub, _ = ROOM_GAMES[session.game]
+            current = hub.room_for(user.id)
+            if current is None or current.code != room:
+                continue
+        active_sessions.append({"id": session.id, "game": session.game,
+                                "status": session.status, "room": room})
     return {
         "incoming_invites": [
             {
@@ -156,12 +249,12 @@ def game_state(
             }
             for i in invites
         ],
-        "sessions": [{"id": s.id, "game": s.game, "status": s.status} for s in sessions],
+        "sessions": active_sessions,
     }
 
 
 @router.post("/accept")
-def accept_invite(
+async def accept_invite(
     payload: schemas.GameInviteAction,
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -170,46 +263,74 @@ def accept_invite(
     invite = db.query(models.GameInvite).filter(
         models.GameInvite.id == payload.invite_id,
         models.GameInvite.to_user_id == user.id,
-        models.GameInvite.status == "pending",
-    ).first()
-    if not invite:
-        raise HTTPException(404, "Приглашение не найдено")
+        models.GameInvite.created_at >= models.now_utc() - INVITE_LIFETIME,
+    ).with_for_update().first()
+    if invite is None or invite.status not in {"pending", "accepted"}:
+        raise HTTPException(404, "Приглашение не найдено или уже истекло")
+    existing = db.query(models.GameSession).filter_by(invite_id=invite.id).first()
+    if existing is not None:
+        room = json.loads(existing.state)["room"] if existing.status == "room" else None
+        return {"status": "accepted", "game": existing.game, "session_id": existing.id, "room": room}
 
-    invite.status = "accepted"
-
-    # Сразу создаём общую сессию — оба игрока попадут в неё (через поллер/ответ).
-    existing = db.query(models.GameSession).filter(models.GameSession.invite_id == invite.id).first()
-    if existing:
-        session = existing
-    else:
-        board, state = _new_session_state(invite.game)
+    inviter = invite.from_user
+    if inviter is None:
+        raise HTTPException(404, "Игрок не найден")
+    hub = None
+    room = None
+    created_room = False
+    joined_room = False
+    game = invite.game
+    inviter_id, recipient_id = inviter.id, user.id
+    inviter_tg = inviter.telegram_id
+    recipient_name = escape(user.first_name or "Игрок")
+    try:
+        if game in ROOM_GAMES:
+            if any(is_section_closed(player, "arcade") for player in (user, inviter)):
+                raise HTTPException(403, "Игры временно недоступны для одного из участников")
+            hub, mode = ROOM_GAMES[game]
+            current = hub.room_for(inviter_id)
+            recipient_room = hub.room_for(recipient_id)
+            if recipient_room is not None and recipient_room is not current:
+                raise HTTPException(409, "Сначала выйдите из текущей комнаты этой игры")
+            if current is not None and current.owner != inviter_id:
+                raise HTTPException(409, "Отправитель уже в другой комнате")
+            hub.ensure_running()
+            if current is None:
+                current = hub.create(inviter_id, inviter.first_name, mode, False)
+                created_room = True
+            room = current.code
+            hub.join(recipient_id, user.first_name, room)
+            joined_room = recipient_room is None
+            board, state, status = "", json.dumps({"room": room}), "room"
+        else:
+            board, state = _new_session_state(game)
+            status = "playing"
+        invite.status = "accepted"
         session = models.GameSession(
-            invite_id=invite.id,
-            game=invite.game,
-            player_x_id=invite.from_user_id,
-            player_o_id=invite.to_user_id,
-            board=board,
-            current_turn="X",
-            status="playing",
-            state=state,
+            invite_id=invite.id, game=game, player_x_id=inviter_id, player_o_id=recipient_id,
+            board=board, current_turn="X", status=status, state=state,
         )
         db.add(session)
-    db.commit()
-    db.refresh(session)
+        db.flush()
+        session_id = session.id
+        db.commit()
+    except Exception:
+        if hub is not None:
+            if joined_room:
+                hub.leave(recipient_id)
+            if created_room:
+                hub.leave(inviter_id)
+        raise
 
-    # Уведомляем пригласившего, если он оффлайн.
-    inviter = db.query(models.User).filter(models.User.id == invite.from_user_id).first()
-    if inviter and not _is_online(inviter):
+    _publish(recipient_id)
+    if not _publish(inviter_id):
         from app.notify import notify_user_bg
-        settings = get_settings()
         notify_user_bg(
-            inviter.telegram_id,
-            f"✅ <b>{user.first_name}</b> принял(а) ваш вызов в «<b>{GAME_NAMES.get(invite.game, invite.game)}</b>»! "
-            f"Откройте Ковчег — игра уже идёт.",
-            web_app_url=settings.public_url,
+            inviter_tg,
+            f"<b>{recipient_name}</b> принял приглашение в «<b>{GAME_NAMES[game]}</b>».",
+            web_app_url=get_settings().public_url,
         )
-
-    return {"status": "accepted", "game": invite.game, "session_id": session.id}
+    return {"status": "accepted", "game": game, "session_id": session_id, "room": room}
 
 
 @router.post("/decline")
@@ -454,34 +575,9 @@ def rematch(
     if not opponent:
         raise HTTPException(404, "Соперник не найден")
 
-    # Закрываем прежние свои pending-приглашения этому игроку (как в send_invite).
-    db.query(models.GameInvite).filter(
-        models.GameInvite.from_user_id == user.id,
-        models.GameInvite.to_user_id == opponent.id,
-        models.GameInvite.status == "pending",
-    ).update({"status": "cancelled"}, synchronize_session=False)
-
-    invite = models.GameInvite(
-        from_user_id=user.id, to_user_id=opponent.id, game=session.game, status="pending"
-    )
-    db.add(invite)
-    db.commit()
-    db.refresh(invite)
-
-    game_name = GAME_NAMES.get(session.game, session.game)
-    delivered = "app"
-    if not _is_online(opponent):
-        from app.notify import notify_user_bg
-        settings = get_settings()
-        notify_user_bg(
-            opponent.telegram_id,
-            f"🔁 <b>{user.first_name}</b> зовёт на реванш в «<b>{game_name}</b>»!\n"
-            f"Откройте Ковчег, чтобы принять вызов.",
-            web_app_url=settings.public_url,
-        )
-        delivered = "telegram"
-
-    return {"id": invite.id, "status": "pending", "delivered": delivered}
+    if session.game in ROOM_GAMES:
+        raise HTTPException(409, "Начните следующий раунд в комнате игры")
+    return _send_invite(session.game, user, opponent, db)
 
 
 @router.get("/my-sessions")
@@ -517,6 +613,8 @@ def create_game_session(
     existing = db.query(models.GameSession).filter(models.GameSession.invite_id == invite_id).first()
     if existing:
         return {"session_id": existing.id, "game": existing.game}
+    if invite.game in ROOM_GAMES:
+        raise HTTPException(409, "Комната создаётся при принятии приглашения")
     board, state = _new_session_state(invite.game)
     session = models.GameSession(
         invite_id=invite_id, game=invite.game, player_x_id=invite.from_user_id,
