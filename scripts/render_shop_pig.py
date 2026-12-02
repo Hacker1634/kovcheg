@@ -23,10 +23,6 @@ def mat(color,rough,texture=0):
 
 snow=mat("#edeeff",.85,1)
 wool=mat("#fff3fa",.84,2)
-pink=mat("#ff9190",.59,3)
-cheek=mat("#ef7a82",.58,3)
-nose=mat("#ff9a99",.54,3)
-hoof=mat("#905963",.70,3)
 cord=mat("#edac4c",.80,2)
 red=mat("#e52530",.68,3)
 
@@ -71,63 +67,71 @@ def loft(mesh,profile,finish,sides=48,power=.67,waves=0,bend=False):
         rings.append(ring)
     surface(mesh,rings,finish,sides)
 
-def foreleg():
-    """A rounded ankle and two separate toes with a visible cloven groove."""
-    paw = Mesh()
-    box(paw, (0, .018, -.086), (.527, .548, .805), pink, bevel=.104)
-    box(paw, (0, -.024, .274), (.496, .445, .243), hoof, bevel=.094)
-    for side in (-1, 1):
-        toe = Mesh()
-        toe_color = mat("#8c5760", .70, 3)
-        box(toe, (0, 0, 0), (.243, .336, .248), toe_color, bevel=.081)
-        transform(paw, toe, np.array((side*.132, -.050, .405)),
-                  yaw=side*.044, roll=side*.036)
-    return paw
-
-
 def pig(mesh):
-    o = Mesh()
-    box(o, (0, -.08, -.06), (1.60, 1.30, 1.41), pink, bevel=.099)
-    for side in (-1, 1):
-        cx = side*.485
-        box(o, (cx, -.013, .650), (.414, .286, .050), cheek, bevel=.020)
-        box(o, (cx, -.018, .684), (.389, .253, .034), mat("#fff6ef", .56), bevel=.012)
-        eye_x = cx + side*.061 + .020
-        iris = mat("#402635", .42)
-        box(o, (eye_x, -.028, .716), (.240, .243, .048), iris, bevel=.021)
-        ellipsoid(o, (eye_x-.044, .030, .744), (.039, .049, .008),
-                  mat("#fff9f3", .42), sides=16, rows=10)
-        ellipsoid(o, (eye_x+.036, -.062, .743), (.018, .019, .008),
-                  mat("#dfa4a6", .58), sides=12, rows=8)
-        ellipsoid(o, (side*.585, -.245, .653), (.127, .052, .017),
-                  mat("#ef7d87", .77), sides=20, rows=12)
-        box(o, (side*.813, -.079, .252), (.026, .275, .13), cheek, bevel=.020)
+    """Design a crouching, four-legged voxel mascot for the winter counter."""
+    model = Mesh()
+    body_tint = mat("#f5949d", .62, 3)
+    head_tint = mat("#ffa0a7", .60, 3)
+    snout_tint = mat("#ffb0b3", .53, 3)
+    pupil_tint = mat("#3d2534", .59)
+    eye_tint = mat("#fff6ef", .65)
+    inner_ear = mat("#de788b", .69, 3)
+    hoof_tint = mat("#995e6d", .70, 3)
 
-    box(o, (0, -.469, .775), (.743, .419, .508), nose, bevel=.077)
-    for x in (-.173, .173):
-        box(o, (x, -.478, 1.033), (.124, .094, .021), mat("#aa565b", .78), bevel=.009)
-
-    smile = [(-.39, -.606, .658), (-.30, -.654, .657),
-             (0, -.695, .658), (.30, -.654, .657), (.39, -.606, .658)]
-    tube(o, smile, .013, mat("#b36a70", .80), 9)
-    trim=[(-.074,.379,0,.736,.562),(-.081,.392,0,.849,.680),(-.086,.490,0,.958,.748),
-        (-.080,.662,0,.963,.755),(-.070,.786,-.016,.867,.703),(-.062,.806,-.016,.790,.654)]
-    loft(o,trim,wool,power=.42,waves=.024)
-    cap=[(-.052,.681,-.04,.775,.630),(-.071,.81,-.078,.802,.638),(-.110,1.036,-.10,.772,.621),
-        (-.056,1.25,-.145,.643,.540),(.098,1.48,-.197,.48,.431),(.31,1.652,-.18,.36,.351),
-        (.513,1.629,-.108,.325,.31),(.788,1.526,-.001,.274,.261),(.982,1.413,.045,.201,.207),
-        (1.121,1.359,.055,.129,.15),(1.191,1.341,.087,.014,.025)]
-    cap=[(x,.70+(y-.70)*.85,z,r,depth) for x,y,z,r,depth in cap]
-    loft(o,cap,red,sides=36,power=.54,waves=.035,bend=True)
-    pom=Mesh()
-    box(pom,(0,0,0),(.514,.51,.521),wool,bevel=.128)
-    transform(o,pom,np.array((1.205,1.287,.073)),.28,-.38,.22)
-    paw = foreleg()
+    # Keep the body low so the head and hat remain the focus. All four
+    # legs attach beneath the body with their soles near the snow.
+    box(model, (0, -.276, -.825), (1.47, 1.036, 1.96), body_tint, bevel=.052)
     for side in (-1, 1):
-        offset = np.array((side*1.005, -.753 if side < 0 else -.543,
-                           .860 if side < 0 else .333))
-        transform(o, paw, offset, side*.14, side*.095, .31)
-    transform(mesh,o,pixel(503,193,.44),-.51,-.14,.033)
+        rear_x = side*.545
+        box(model, (rear_x, -.755, -1.41), (.374, .501, .416),
+            body_tint, bevel=.042)
+        box(model, (rear_x, -.982, -1.403), (.369, .130, .412),
+            hoof_tint, bevel=.039)
+        # Set the front legs forward under the chest and leave the paws
+        # visible at either side of the nose when viewed from the counter.
+        front_x = side*.635
+        box(model, (front_x, -.726, .335), (.383, .503, .711),
+            body_tint, bevel=.042)
+        box(model, (front_x, -.955, .432), (.378, .142, .536),
+            hoof_tint, bevel=.037)
+    # A tiny stepped tail is visible only in the open space by the sack.
+    tail = mat("#ee8b99", .63, 3)
+    box(model, (.26, -.12, -1.827), (.115, .114, .28), tail, bevel=.024)
+    box(model, (.27, -.037, -1.942), (.115, .235, .107), tail, bevel=.023)
+
+    box(model, (0, -.015, .312), (1.445, 1.113, 1.235), head_tint, bevel=.057)
+    for sign in (-1, 1):
+        ear = Mesh()
+        box(ear, (0,0,0), (.233, .358, .245), head_tint, bevel=.044)
+        box(ear, (0,.021,.129), (.132, .226, .019), inner_ear, bevel=.008)
+        transform(model, ear, np.array((sign*.620,.497,.373)), sign*.11, -sign*.29)
+        # Recessed, flat color blocks avoid glassy highlights at phone size.
+        x = sign*.472
+        box(model, (x,-.049,.932), (.263,.185,.021), eye_tint, bevel=.008)
+        box(model, (x-sign*.024,-.048,.945), (.142,.186,.018), pupil_tint, bevel=.007)
+        box(model, (x-.040,-.015,.956), (.028,.031,.009), eye_tint, bevel=.004)
+        box(model, (sign*.564,-.225,.934), (.139,.071,.016), inner_ear, bevel=.006)
+
+    box(model, (0,-.275,.998), (.659,.341,.282), snout_tint, bevel=.029)
+    for x in (-.157,.157):
+        box(model, (x,-.271,1.142), (.110,.079,.012), mat("#a95362", .82), bevel=.005)
+
+    # The hat has squared shoulders and a folded tip, echoing the mascot's
+    # blocky proportions while retaining soft cloth and fleece materials.
+    trim = [(-.02,.443,.277,.685,.563),(-.02,.452,.277,.776,.677),
+            (-.02,.503,.277,.820,.735),(-.02,.631,.277,.830,.737),
+            (-.02,.712,.277,.783,.690),(-.02,.722,.277,.741,.635)]
+    loft(model, trim, wool, sides=32, power=.31, waves=.013)
+    cap = [(-.07,.624,.247,.700,.624),(-.07,.803,.247,.732,.638),
+           (-.116,1.014,.226,.660,.605),(-.064,1.202,.200,.591,.517),
+           (.16,1.417,.151,.428,.392),(.351,1.485,.147,.343,.315),
+           (.545,1.472,.142,.286,.265),(.732,1.340,.161,.234,.224),
+           (.921,1.238,.197,.167,.177),(1.003,1.193,.197,.015,.022)]
+    loft(model, cap, red, sides=24, power=.43, waves=.024, bend=True)
+    pom = Mesh()
+    box(pom, (0,0,0), (.410,.430,.426), wool, bevel=.082)
+    transform(model, pom, np.array((1.031,1.237,.207)), .23, -.28, .17)
+    transform(mesh, model, pixel(492,185,.50), -.53, -.072, .077)
 
 def sack(mesh):
     o=Mesh()
@@ -184,7 +188,8 @@ def snowdrift(mesh):
             radius=(bottom-top)/2*(1+.016*sin(x*.13+i*1.31))
             # Tuck the drift behind the forelegs while keeping its front
             # profile aligned with the rim of the shop card.
-            under_paw = .72 * max(0., 1 - abs(x - 365) / 83) ** .65
+            heel_clearance = max(0., 1 - abs(x - 470) / 135) ** .75
+            under_paw = .72 * max(0., 1 - abs(x - 365) / 83) ** .65 + .52*heel_clearance
             ring.append(pixel(x, cy + radius * cos(a), .79*sin(a) + .21 + .068*cos(x*.021) - under_paw))
         rings.append(ring)
     surface(mesh,rings,snow,32)
@@ -195,8 +200,8 @@ def snowdrift(mesh):
              (0,.004,0,.134,.119),(0,.042,0,.130,.115)],snow,24,.93,.071)
         transform(mesh,o,pixel(x,y,.62),.2,.06,.12)
     for x,y,d,w,h,z in [(243,280,.56,.26,.12,.43),
-                        (285,266,.46,.34,.23,.49),(417,284,.68,.31,.11,.44),
-                        (502,285,.58,.35,.13,.51),(666,284,.61,.41,.13,.50),
+                        (285,266,.46,.34,.23,.49),(417,284,.31,.31,.11,.44),
+                        (502,285,.27,.35,.13,.51),(666,284,.61,.41,.13,.50),
                         (721,291,.56,.39,.18,.55)]:
         ellipsoid(mesh,pixel(x,y,d),(w,h,z),snow,sides=30,rows=18)
 

@@ -1,0 +1,14 @@
+{
+  "license": "CC0 1.0",
+  "library": "Poly Haven",
+  "models": {
+    "modular_factory_facade.glb": "https://polyhaven.com/a/modular_factory_facade",
+    "modular_urban_apartments_facade.glb": "https://polyhaven.com/a/modular_urban_apartments_facade",
+    "street_lamp_02.glb": "https://polyhaven.com/a/street_lamp_02",
+    "painted_wooden_bench.glb": "https://polyhaven.com/a/painted_wooden_bench",
+    "concrete_road_barrier_02.glb": "https://polyhaven.com/a/concrete_road_barrier_02"
+  },
+  "lighting": {
+    "daylight.hdr": "https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky"
+  }
+}
