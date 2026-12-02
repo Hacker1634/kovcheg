@@ -1,0 +1,91 @@
+html.winter-gate body,
+html.winter-gate .view {
+  background: #081623;
+}
+
+.winter-gate .view .winter-cover {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 5;
+  display: block;
+  width: 100%;
+  height: var(--kov-height, 100dvh);
+  isolation: isolate;
+  background: #081623;
+}
+
+.winter-cover-art,
+.winter-cover-art img { object-fit:cover; }
+
+.winter-gate #entry-screen { display:none; }
+
+.winter-cover-video {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  opacity:0;
+  transition:opacity .28s ease;
+}
+.winter-cover-video.is-playing { opacity:1; }
+
+.winter-countdown {
+  position:absolute;
+  left:50%;
+  top:max(13%, calc(var(--kov-safe-top, env(safe-area-inset-top)) + 18px));
+  transform:translateX(-50%);
+  color:#f0f8ff;
+  text-align:center;
+  text-shadow:0 2px 16px #041226, 0 0 24px #173451;
+  width:min(92vw, 600px);
+  font-family:system-ui,sans-serif;
+}
+.winter-countdown h1 {
+  margin:0 0 .58em;
+  font-size:clamp(14px, 2.8vmin, 25px);
+  font-weight:560;
+  letter-spacing:.12em;
+  color:#daedff;
+}
+.winter-clock {
+  display:grid;
+  grid-template-columns:repeat(4, minmax(0, 1fr));
+  justify-items:center;
+  gap:clamp(3px, 1.3vw, 14px);
+}
+.winter-clock > span { display:grid; gap:5px; }
+.winter-clock strong {
+  font-size:clamp(28px, 9.2vmin, 78px);
+  line-height:1;
+  font-weight:680;
+  font-variant-numeric:tabular-nums;
+}
+.winter-clock small {
+  color:#daedff;
+  font-size:clamp(11px, 2.25vmin, 17px);
+  font-weight:550;
+}
+
+.winter-gate .winter-cover .winter-cover-owner {
+  inset:auto auto max(18px, calc(var(--kov-safe-bottom, env(safe-area-inset-bottom)) + 12px)) 50%;
+  transform:translateX(-50%);
+  white-space:nowrap;
+  min-height:44px;
+  padding:0 18px;
+  font-size:13px;
+  font-weight:650;
+  color:#eff8ff;
+  border:1px solid #c9e6ff55;
+  border-radius:14px;
+  background:#102945c9;
+  backdrop-filter:blur(16px);
+  cursor:pointer;
+}
+
+@media (orientation:portrait) {
+  .winter-countdown { top:max(19%,calc(var(--kov-safe-top, env(safe-area-inset-top)) + 18px)); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .winter-cover-video { transition:none; }
+}

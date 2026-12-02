@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
 from app import models, schemas
@@ -12,14 +12,6 @@ from app.auth import current_user
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 MSK = timezone(timedelta(hours=3))
-
-# Keep sticker identifiers bounded to the nine assets shipped with the chat.
-# This also prevents arbitrary file names from being reflected into the image URL.
-ALLOWED_STICKERS = frozenset({
-    "moshonka_hi", "moshonka_laugh", "moshonka_angry", "moshonka_middle",
-    "kovcheg", "mine", "coin", "heart", "fire",
-})
-
 
 def _to_msk(dt: datetime) -> str:
     if dt.tzinfo is None:
@@ -33,6 +25,7 @@ def _message_to_out(m: models.ChatMessage) -> schemas.ChatMessageOut:
         id=m.id,
         user_id=m.user_id,
         user_name=m.user.first_name or m.user.username or "Аноним",
+        user_photo_url=m.user.photo_url,
         content=m.content,
         message_type=m.message_type,
         created_at=m.created_at,
@@ -48,7 +41,9 @@ def list_messages(
 ) -> list[schemas.ChatMessageOut]:
     rows = (
         db.query(models.ChatMessage)
-        .order_by(models.ChatMessage.created_at.desc())
+        .options(joinedload(models.ChatMessage.user))
+        .filter(models.ChatMessage.message_type == "text")
+        .order_by(models.ChatMessage.id.desc())
         .limit(limit)
         .all()
     )
@@ -67,10 +62,8 @@ def send_message(
         raise HTTPException(status_code=400, detail="Пустое сообщение")
     if len(content) > 1000:
         raise HTTPException(status_code=400, detail="Слишком длинное сообщение")
-    if payload.message_type not in {"text", "sticker"}:
-        raise HTTPException(status_code=400, detail="Недопустимый тип сообщения")
-    if payload.message_type == "sticker" and content not in ALLOWED_STICKERS:
-        raise HTTPException(status_code=400, detail="Недопустимый стикер")
+    if payload.message_type != "text":
+        raise HTTPException(status_code=400, detail="Пока доступны только текстовые сообщения")
 
     m = models.ChatMessage(
         user_id=user.id,

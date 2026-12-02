@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app import models, schemas
-from app.wardrobe import retired_character_item
+from app.item_visibility import hidden_inventory_item
 from app.api._helpers import (
     award_xp,
     ensure_wallet,
@@ -181,7 +181,7 @@ def meta(db: Session = Depends(get_db)) -> schemas.AdminMeta:
     users = db.query(models.User).order_by(models.User.first_name).all()
     categories = db.query(models.ItemCategory).order_by(models.ItemCategory.sort_order, models.ItemCategory.name).all()
     return schemas.AdminMeta(
-        items=[_item_out(i) for i in items],
+        items=[_item_out(i) for i in items if not hidden_inventory_item(i)],
         users=[_admin_user_out(u) for u in users],
         categories=[_category_out(category) for category in categories],
     )
@@ -444,7 +444,7 @@ def delete_item_category(category_id: int, db: Session = Depends(get_db)) -> dic
 @router.get("/items", response_model=list[schemas.ItemOut])
 def list_items(db: Session = Depends(get_db)) -> list[schemas.ItemOut]:
     rows = db.query(models.Item).filter(~models.Item.code.in_((*RETIRED_FRAGMENT_ITEMS, *RETIRED_GIFT_PRIZES))).order_by(models.Item.name).all()
-    return [_item_out(i) for i in rows if not retired_character_item(i)]
+    return [_item_out(i) for i in rows if not hidden_inventory_item(i)]
 
 
 @router.post("/items", response_model=schemas.ItemOut)

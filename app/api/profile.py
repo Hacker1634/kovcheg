@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.wardrobe import retired_character_item
+from app.item_visibility import hidden_inventory_item
 from app.wardrobe_catalog import CHARACTER_SLOTS, WARDROBE_CODES
 from app.access import can_use_clicker, maintenance_sections, uses_limited_lootbox_stock
 from app.api._helpers import award_xp, ensure_wallet
@@ -153,7 +154,7 @@ def _inventory_to_out(rows: list[models.InventoryItem]) -> list[schemas.Inventor
     return [
         schemas.InventoryItemOut(id=row.id, item=_item_to_out(row.item), quantity=row.quantity)
         for row in rows
-        if row.quantity > 0 and not retired_character_item(row.item)
+        if row.quantity > 0 and not hidden_inventory_item(row.item)
     ]
 
 
@@ -563,7 +564,7 @@ def gift_item(
     )
     if inv is None or inv.quantity < payload.quantity:
         raise HTTPException(status_code=400, detail="Недостаточно предметов")
-    if not inv.item.can_gift or retired_character_item(inv.item):
+    if not inv.item.can_gift or hidden_inventory_item(inv.item):
         raise HTTPException(status_code=400, detail="Этот предмет нельзя дарить")
     recipient = _resolve_recipient(db, payload.recipient)
     if recipient.id == user.id:
@@ -904,7 +905,7 @@ def _fallback_shop_item(
     )
     if tier is not None:
         query = query.filter(models.Item.lootbox_reward_tier == tier)
-    rows = [item for item in query.all() if item.id not in excluded and not retired_character_item(item)]
+    rows = [item for item in query.all() if item.id not in excluded and not hidden_inventory_item(item)]
     stocked_ids = {
         item_id for (item_id,) in db.query(models.ShopProduct.item_id).filter(
             models.ShopProduct.is_active.is_(True),

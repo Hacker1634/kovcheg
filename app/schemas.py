@@ -661,6 +661,7 @@ class ChatMessageOut(BaseModel):
     id: int
     user_id: int
     user_name: str
+    user_photo_url: str | None = None
     content: str
     message_type: str
     created_at: datetime
