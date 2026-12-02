@@ -16,6 +16,8 @@ from app.auth import current_user
 from app.api._helpers import require_open_section
 from app.snow_arena import Actor, Battle, COVERS, MODES, PADS, WEAPONS, DT
 
+from app.winter_pickups import MatchRewards
+
 log=logging.getLogger(__name__)
 router=APIRouter(prefix="/api/arcade/arena",tags=["snow-arena"],
                  dependencies=[Depends(require_open_section("arcade"))])
@@ -48,6 +50,7 @@ class Room:
     finished_at:float=0
 
 class ArenaHub:
+    reward_key="snow_arena"
     modes=MODES
     free_for_all=frozenset({"waves"})
 
@@ -162,9 +165,14 @@ class ArenaHub:
     def data(self,room,uid,game_state=None):
         members=[dict(id=m.id,name=m.name,team=m.team,connected=m.connected,owner=m.uid==room.owner) for m in room.members.values()]
         member=room.members.get(uid)
+        game = room.game
+        state = (game_state if game_state is not None else game.data()) if game else None
+        if state is not None:
+            rewards = getattr(game, "winter_rewards", None)
+            state = dict(state, snowflakes=rewards.visible(uid) if rewards else [])
         return dict(type="state",room=room.code,mode=room.mode,bots=room.bots,slots=self.modes[room.mode]["slots"],
                     me=member.id if member else None,ack=member.seq if member else -1,owner=room.owner==uid,members=members,
-                    game=(game_state if game_state is not None else room.game.data()) if room.game else None)
+                    game=state)
     def broadcast(self,room):
         if not any(m.connected for m in room.members.values()):return
         game_state=room.game.data() if room.game else None
@@ -190,6 +198,13 @@ class ArenaHub:
                         except Exception:
                             self.failures+=1;log.exception("Snow arena simulation failed")
                             if room.game:room.game.finish(None,"Матч остановлен сервером")
+                        if room.game and self.reward_key and room.game.phase in ("playing", "finished"):
+                            try:
+                                if not hasattr(room.game, "winter_rewards"):
+                                    room.game.winter_rewards = MatchRewards(self.reward_key)
+                                room.game.winter_rewards.advance(room.game, room.members)
+                            except Exception:
+                                log.exception("Winter reward update failed")
                         room.touched=now if any(m.connected for m in room.members.values()) else room.touched
                     cycles+=1;acc-=DT;sent+=1
                     if sent%2==0:

@@ -16,6 +16,7 @@ MODE = "survival"
 
 
 class IceHub(ArenaHub):
+    reward_key="thin_ice"
     modes = {MODE: {"slots": 4}}
     free_for_all = frozenset({MODE})
 

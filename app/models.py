@@ -891,3 +891,13 @@ class CourierRun(Base):
     deliveries: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     input_hash: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     result_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+
+
+class ArcadeWinterDaily(Base):
+    __tablename__ = "arcade_winter_daily"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    game: Mapped[str] = mapped_column(String(32), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    snowflakes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    active_ticks: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

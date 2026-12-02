@@ -222,7 +222,7 @@ class Battle:
         old=next((a for a in targets if a.id==p.target_id),None)
         t=old if old and math.hypot(old.x-p.x,old.z-p.z)<math.hypot(nearest.x-p.x,nearest.z-p.z)+3 else nearest
         if t.id!=p.target_id:
-            p.target_id=t.id;p.reaction=(.8 if p.enemy else .6)+self.rng.random()*.35
+            p.target_id=t.id;p.reaction=(.95 if p.enemy else .85)+self.rng.random()*.55
             p.burst_left=0;p.burst_wait=max(p.burst_wait,p.reaction+.3)
         dist=math.hypot(t.x-p.x,t.z-p.z);visible=clear_line(p.x,p.z,t.x,t.z)
         p.ai_time+=DT;p.rethink-=DT;p.burst_wait=max(0,p.burst_wait-DT);p.burst_left=max(0,p.burst_left-DT)
@@ -256,7 +256,7 @@ class Battle:
         # Delayed, imperfect tracking: moving players can dodge.
         p.noise_timer-=DT
         if p.noise_timer<=0:
-            p.aim_noise_target=self.rng.uniform(-.23,.23) if p.enemy else self.rng.uniform(-.19,.19)
+            p.aim_noise_target=self.rng.uniform(-.30,.30) if p.enemy else self.rng.uniform(-.33,.33)
             p.noise_timer=.8+self.rng.random()*.7
         p.aim_noise+=(p.aim_noise_target-p.aim_noise)*min(1,DT*3)
         lead=min(.25,dist/WEAPONS[p.weapon]["speed"])*.20
@@ -264,11 +264,11 @@ class Battle:
         current=math.atan2(p.ax,p.az)
         delta=(desired-current+math.pi)%(2*math.pi)-math.pi
         turn=max(-2.0*DT,min(2.0*DT,delta));angle=current+turn
-        if visible and p.reaction<=0 and dist<15 and abs(delta)<.28 and p.burst_wait<=0:
+        if visible and p.reaction<=0 and dist<12.5 and abs(delta)<.28 and p.burst_wait<=0:
             p.burst_left=.14 if p.enemy else .34
-            p.burst_wait=(2.0 if p.enemy else 1.25)+self.rng.random()*.7
+            p.burst_wait=(2.2 if p.enemy else 1.65)+self.rng.random()*.85
         p.windup=max(0,1-p.burst_wait/.45) if visible and p.reaction<=0 and p.burst_wait<.45 else 0
-        fire=visible and p.reaction<=0 and p.burst_left>0 and abs(delta)<.28 and dist<15
+        fire=visible and p.reaction<=0 and p.burst_left>0 and abs(delta)<.28 and dist<12.5
         if fire or p.windup>0:mx*=.18;mz*=.18
         blend=1-math.exp(-DT*7)
         p.ai_mx+=(mx-p.ai_mx)*blend;p.ai_mz+=(mz-p.ai_mz)*blend
@@ -291,7 +291,7 @@ class Battle:
             dx,dz=math.sin(angle)*math.cos(p.pitch),math.cos(angle)*math.cos(p.pitch)
             self.serial+=1
             self.balls.append(dict(id=self.serial,owner=p.id,team=p.team,x=p.x+dx*.4,z=p.z+dz*.4,
-                                   y=2.15 if p.boss else 1.35,vy=math.sin(p.pitch)*w["speed"],vx=dx*w["speed"],vz=dz*w["speed"],life=1.8,damage=round(w["damage"]*.75) if p.bot and not p.enemy else w["damage"],
+                                   y=2.15 if p.boss else 1.35,vy=math.sin(p.pitch)*w["speed"],vx=dx*w["speed"],vz=dz*w["speed"],life=1.8,damage=round(w["damage"]*(.88 if p.boss else .72)) if p.bot else w["damage"],
                                    big=p.weapon in ["cannon","boss"],blast=p.weapon=="cannon"))
         self.emit("shot",actor=p.id,weapon=p.weapon,x=round(p.x,2),z=round(p.z,2))
         if p.ammo>0:

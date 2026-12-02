@@ -18,7 +18,7 @@ JUMP_BUFFER = .18
 EDGE_GRACE = .12
 JUMP_STEPS = math.ceil((2 * JUMP_SPEED / GRAVITY - DT) / DT)
 SKATER_SPEED = 5.35
-BOT_SPEED = 4.65
+BOT_SPEED = 4.25
 
 
 def unit(x, z):
@@ -177,19 +177,19 @@ class IceMatch:
         quality -= .043 * math.hypot(px, pz)
         quality += .25 * (p.intent[0] * x + p.intent[1] * z)
         quality -= .32 if tile_at(p.x, p.z) == index else 0
-        quality += self.random.uniform(0, .38)
+        quality += self.random.uniform(0, .66)
         return quality
 
     def bot_input(self, p):
         if not p.grounded or self.time < p.decide_at:
             return
-        p.decide_at = self.time + self.random.uniform(.19, .30)
+        p.decide_at = self.time + self.random.uniform(.28, .42)
         best = (-math.inf, (0, 0), False)
         for jump in (False, True):
             if jump and (p.jump > self.time or best[0] > .55):
                 break
-            for i in range(12):
-                angle = i * math.tau / 12
+            for i in range(8):
+                angle = i * math.tau / 8
                 x, z = math.cos(angle), math.sin(angle)
                 quality = self.bot_route(p, x, z, jump)
                 if quality is not None and quality > best[0]:
@@ -197,7 +197,7 @@ class IceMatch:
         p.intent = best[1]
         if best[2]:
             p.actions.add("jump")
-        if p.push <= self.time and self.random.random() < .26:
+        if p.push <= self.time and self.random.random() < .14:
             if any(q is not p and q.alive and math.hypot(q.x - p.x, q.z - p.z) < 1.9
                    for q in self.actors.values()):
                 p.actions.add("fire")

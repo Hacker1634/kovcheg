@@ -1239,3 +1239,9 @@ def clicker_upgrade(
         "earned_today": state.earned_today or 0,
         "cap_left": max(0, _clicker_daily_cap(state) - (state.earned_today or 0)),
     }
+
+
+@router.get("/winter-daily")
+def winter_daily(user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    from app.winter_arcade import status, today
+    return status(db, user.id, today())

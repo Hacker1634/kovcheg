@@ -23,6 +23,7 @@ class LeaveBody(BaseModel):
 
 
 class TrainHub(ArenaHub):
+    reward_key="polar_express"
     modes = {MODE: {"slots": 4}}
     free_for_all = frozenset({MODE})
 
