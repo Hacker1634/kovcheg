@@ -1,6 +1,6 @@
 services:
   kovcheg:
-    image: "kovcheg-winter:${KOVCHEG_WINTER_IMAGE:-sweet-gifts-r69}"
+    image: "kovcheg-winter:${KOVCHEG_WINTER_IMAGE:-gift-fragments-r70}"
     environment:
       HF_HUB_OFFLINE: "1"
     volumes:

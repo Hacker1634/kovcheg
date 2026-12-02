@@ -11,9 +11,10 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.wardrobe import retired_character_item
 from app.wardrobe_catalog import CHARACTER_SLOTS, WARDROBE_CODES
-from app.access import FAILURE_FRAGMENTS_ENABLED, can_use_clicker, maintenance_sections, uses_limited_lootbox_stock
+from app.access import can_use_clicker, maintenance_sections, uses_limited_lootbox_stock
 from app.api._helpers import award_xp, ensure_wallet
-from app.sweet_gifts import GIFT_CODES, GIFT_MODE, gift_entries
+from app.gift_fragments import GIFT_FRAGMENT_CODES, GIFT_FRAGMENT_COST, RETIRED_FRAGMENT_ITEMS, gift_fragment_for_pool
+from app.sweet_gifts import GIFT_CODES, GIFT_MODE, RETIRED_GIFT_PRIZES, gift_entries
 from app.winter_economy import SNOWFLAKE_CODE, snowflake_balance
 from app.auth import current_user, is_admin
 from app.db import begin_game_write, get_db
@@ -280,7 +281,7 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
     )
     inventory = [
         row for row in owned_items
-        if not row.item.skin_slot and (FAILURE_FRAGMENTS_ENABLED or row.item.code != "failure_fragment")
+        if not row.item.skin_slot and row.item.code not in (*RETIRED_FRAGMENT_ITEMS, *RETIRED_GIFT_PRIZES)
     ]
     skin_inventory = [row for row in owned_items if row.item.skin_slot]
     user_tasks = (
@@ -290,8 +291,7 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
     return schemas.ProfilePayload(
         user=_user_to_out(user),
         bp_level=_get_bp_level(db, user),
-        fragment_assembly_cost=models.LOOTBOX_FRAGMENT_COST,
-        failure_fragment_cost=models.FAILURE_FRAGMENT_COST,
+        gift_fragment_cost=GIFT_FRAGMENT_COST,
         inventory=_inventory_to_out(inventory),
         skin_inventory=_inventory_to_out(skin_inventory),
         skin_catalog=[_item_to_out(item) for item in db.query(models.Item).filter(
@@ -648,7 +648,8 @@ def activate_item(
     )
     if inv is None or inv.quantity < 1:
         raise HTTPException(status_code=400, detail="Нет предмета")
-    if inv.item.lootbox_pool_code or inv.item.code in {"box_fragment", "failure_fragment", SNOWFLAKE_CODE}:
+    if (inv.item.lootbox_pool_code or inv.item.code == SNOWFLAKE_CODE
+            or inv.item.code in GIFT_FRAGMENT_CODES or inv.item.code in RETIRED_FRAGMENT_ITEMS):
         raise HTTPException(status_code=400, detail="Этот предмет активируется отдельным действием")
     if not inv.item.can_activate:
         raise HTTPException(status_code=400, detail="Этот предмет нельзя активировать")
@@ -682,7 +683,8 @@ def request_inventory_item(
         raise HTTPException(status_code=400, detail="Нет предмета")
     item = inv.item
     if (item.lootbox_pool_code or item.code.startswith("sweet_prize_")
-            or item.code in {"box_fragment", "failure_fragment", SNOWFLAKE_CODE} or item.skin_slot):
+            or item.code in GIFT_FRAGMENT_CODES or item.code in RETIRED_FRAGMENT_ITEMS
+            or item.code == SNOWFLAKE_CODE or item.skin_slot):
         raise HTTPException(status_code=400, detail="Этот предмет нельзя получить через заявку")
     pending = (
         db.query(models.ItemClaimRequest.id)
@@ -727,7 +729,7 @@ def _lootbox_pool_for_item(db: Session, item: models.Item) -> models.LootboxPool
 def _validate_openable_pool(db: Session, pool: models.LootboxPool, user: models.User) -> list[models.LootboxPoolEntry]:
     now = models.now_utc()
     retired_box = pool.is_archived and pool.code in {"legendary", "mega"}
-    if not pool.is_active and not retired_box:
+    if pool.code == "consolation" or (not pool.is_active and not retired_box):
         raise HTTPException(409, "Этот ковбокс временно отключён")
     if pool.starts_at and now < pool.starts_at:
         raise HTTPException(409, "Ковбокс ещё недоступен")
@@ -749,7 +751,8 @@ def _validate_openable_pool(db: Session, pool: models.LootboxPool, user: models.
             raise HTTPException(409, "Конфигурация наград ковбокса некорректна")
         if entry.amount_min < 1 or entry.amount_max < entry.amount_min or entry.amount_max > 1_000_000:
             raise HTTPException(409, "Количество награды ковбокса настроено некорректно")
-        if entry.reward_kind == "item" and (entry.item is None or entry.item.lootbox_pool_code):
+        if entry.reward_kind == "item" and (entry.item is None or entry.item.lootbox_pool_code
+                                          or entry.item.code in (*RETIRED_FRAGMENT_ITEMS, *RETIRED_GIFT_PRIZES)):
             raise HTTPException(409, "Предмет награды ковбокса удалён или создаёт циклическую награду")
     random_entries = [entry for entry in entries if not entry.is_guaranteed]
     random_total = sum(entry.weight for entry in random_entries)
@@ -766,7 +769,8 @@ def _validate_openable_pool(db: Session, pool: models.LootboxPool, user: models.
         for entry in entries:
             if entry.reward_kind != "item":
                 continue
-            if entry.item is None or (entry.item.code not in {"box_fragment", SNOWFLAKE_CODE} and not entry.item.skin_slot):
+            if entry.item is None or (entry.item.code not in GIFT_FRAGMENT_CODES
+                                      and entry.item.code != SNOWFLAKE_CODE and not entry.item.skin_slot):
                 raise HTTPException(409, "Конкретной наградой сундука может быть фрагмент, снежинки или скин")
         if random_total > 100:
             raise HTTPException(409, "Сумма шансов случайных наград превышает 100%")
@@ -817,7 +821,7 @@ def _reward_label(kind: str, amount: int, item: models.Item | None = None) -> st
 
 def _reward_presentation_kind(kind: str, item: models.Item | None = None) -> str:
     if kind == "item":
-        return "fragment" if item is not None and item.code == "box_fragment" else "item"
+        return "fragment" if item is not None and item.code in GIFT_FRAGMENT_CODES else "item"
     return kind
 
 
@@ -838,7 +842,7 @@ def _reward_priority(kind: str, item: models.Item | None = None) -> int:
 
 def _stock_free_lootbox_item(item: models.Item) -> bool:
     return (
-        item.code in {"box_fragment", "failure_fragment", SNOWFLAKE_CODE}
+        (item.code == SNOWFLAKE_CODE or item.code in GIFT_FRAGMENT_CODES)
         or (item.skin_slot in SKIN_SLOTS and item.rarity == "Легендарный")
     )
 
@@ -895,7 +899,7 @@ def _fallback_shop_item(
         .filter(
             models.ShopProduct.is_active.is_(True),
             models.Item.lootbox_pool_code.is_(None),
-            ~models.Item.code.in_(["box_fragment", "failure_fragment", SNOWFLAKE_CODE]),
+            ~models.Item.code.in_((*RETIRED_FRAGMENT_ITEMS, *RETIRED_GIFT_PRIZES, *GIFT_FRAGMENT_CODES, SNOWFLAKE_CODE)),
         )
     )
     if tier is not None:
@@ -1010,11 +1014,7 @@ LOOTBOX_STARTING_STARS = {
     "rare": 2,
     "epic": 3,
     "seasonal": 4,
-    "consolation": 1,
 }
-# Ten fragments assemble into a Kovbox with these explicit, player-facing
-# probabilities: Bronze 40%, Silver 30%, Gold 20%, Seasonal 10%.
-FRAGMENT_ASSEMBLY_WEIGHTS = {"common": 40, "rare": 30, "epic": 20, "seasonal": 10}
 LOOTBOX_TAPS = 3
 # Fallback per-tap probabilities for historical/custom pools. Canonical
 # Kovboxes use the administrator-configured per-transition values in the DB.
@@ -1074,9 +1074,7 @@ def _roll_single_chest_reward(
     """Choose exactly one immutable reward after the star sequence."""
     if pool.code in LOOTBOX_STARTING_STARS:
         if final_stars <= 2:
-            fragment = db.query(models.Item).filter(models.Item.code == "box_fragment").one_or_none()
-            if fragment is None:
-                raise HTTPException(409, "Фрагмент ковбокса не настроен")
+            fragment = gift_fragment_for_pool(db, pool.code)
             config = dict(LOOTBOX_LOW_STAR_REWARDS[final_stars])
             configured_orders = {
                 "xp": final_stars * 100 + 1,
@@ -1167,11 +1165,7 @@ def _replacement_chest_reward(
             amount = entry.amount_min + secrets.randbelow(entry.amount_max - entry.amount_min + 1)
             return entry.reward_kind, amount, entry.item if entry.reward_kind == "item" else None, 0
 
-    fragment = db.query(models.Item).filter(models.Item.code == "box_fragment").one_or_none()
-    if fragment is None:
-        raise HTTPException(409, "Фрагмент ковбокса не настроен")
-    # One fragment per final star keeps the fallback proportional and below an assembled box.
-    return "item", final_stars, fragment, 0
+    return "item", final_stars, gift_fragment_for_pool(db, pool.code), 0
 
 
 def _decrement_limited_stock(
@@ -1381,7 +1375,7 @@ def _opening_result(
         or pool_image
     )
     first_item = next(
-        (reward for reward in rewards if reward.item and reward.item.code != "box_fragment"),
+        (reward for reward in rewards if reward.item and reward.item.code not in GIFT_FRAGMENT_CODES),
         next((reward for reward in rewards if reward.item), None),
     )
     try:
@@ -1453,6 +1447,8 @@ def open_lootbox_for_user(
         models.LootboxOpen.request_id == body.request_id,
     ).first()
     if existing:
+        if existing.pool_code_snapshot == "consolation" or existing.pool.code == "consolation":
+            raise HTTPException(410, "Этот ковбокс больше недоступен")
         if existing.lootbox_item_id != body.item_id:
             raise HTTPException(409, "Этот идентификатор запроса уже использован для другого ковбокса")
         result = _opening_result(existing, user, replayed=True)
@@ -1500,29 +1496,12 @@ def open_lootbox_for_user(
             reward_specs.append(("item", 1, entry.item, index))
         star_plan = {}
     else:
-        mechanics_pool = pool
-        if pool.code == "consolation":
-            bronze = db.query(models.LootboxPool).filter(models.LootboxPool.code == "common").one_or_none()
-            if bronze is not None:
-                mechanics_pool = bronze
-        if pool.code == "consolation":
-            # The consolation box always starts with one star, but every upgrade
-            # chance and low-star range comes directly from the Bronze box.
-            starting_stars = _lootbox_starting_stars(pool)
-            stars = starting_stars
-            star_sequence = []
-            for _ in range(LOOTBOX_TAPS):
-                if stars < 4 and secrets.randbelow(100) < _lootbox_upgrade_percent(mechanics_pool, stars):
-                    stars += 1
-                star_sequence.append(stars)
-        else:
-            starting_stars, star_sequence = _roll_lootbox_stars(mechanics_pool)
+        starting_stars, star_sequence = _roll_lootbox_stars(pool)
         final_stars = star_sequence[-1] if star_sequence else starting_stars
-        reward_entries = list(mechanics_pool.entries) if mechanics_pool is not pool else entries
         try:
-            reward_spec = _roll_single_chest_reward(db, user, mechanics_pool, reward_entries, final_stars)
+            reward_spec = _roll_single_chest_reward(db, user, pool, entries, final_stars)
         except _LootboxRewardUnavailable:
-            reward_spec = _replacement_chest_reward(db, user, mechanics_pool, reward_entries, final_stars)
+            reward_spec = _replacement_chest_reward(db, user, pool, entries, final_stars)
         star_plan = {
             "starting_stars": starting_stars,
             "star_sequence": star_sequence,
@@ -1629,121 +1608,52 @@ def choose_inventory_lootbox(
     return _opening_result(opening, user, replayed=False)
 
 
-@router.post("/inventory/assemble-failure-fragments")
-def assemble_failure_fragments(
+@router.post("/inventory/assemble-sweet-gift", response_model=schemas.SweetGiftAssemblyOut)
+def assemble_sweet_gift(
+    body: schemas.OpenLootboxRequest,
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
-):
-    if not FAILURE_FRAGMENTS_ENABLED:
-        raise HTTPException(404, "Сборка временно недоступна")
+) -> schemas.SweetGiftAssemblyOut:
     begin_game_write(db)
-    fragment = db.query(models.Item).filter(models.Item.code == "failure_fragment").one_or_none()
-    box = db.query(models.Item).filter(models.Item.code == "lootbox_consolation").one_or_none()
-    pool = db.query(models.LootboxPool).filter(models.LootboxPool.code == "consolation").one_or_none()
-    if fragment is None or box is None or pool is None or not pool.is_active or pool.item_id != box.id:
-        raise HTTPException(503, "Утешительный ковбокс временно недоступен")
-    stack = db.query(models.InventoryItem).filter(
-        models.InventoryItem.user_id == user.id,
-        models.InventoryItem.item_id == fragment.id,
-    ).with_for_update().one_or_none()
-    cost = models.FAILURE_FRAGMENT_COST
-    if stack is None or stack.quantity < cost:
-        raise HTTPException(400, f"Нужно {cost} фрагментов неудачи")
-    target = db.query(models.InventoryItem).filter(
-        models.InventoryItem.user_id == user.id,
-        models.InventoryItem.item_id == box.id,
+    if db.get_bind().dialect.name != "sqlite":
+        db.query(models.User).filter_by(id=user.id).with_for_update().one()
+    receipt = db.query(models.SweetGiftAssembly).filter_by(
+        user_id=user.id, request_id=body.request_id
     ).one_or_none()
-    if target and target.quantity >= 2_000_000_000:
-        raise HTTPException(409, "Достигнут максимальный размер стака ковбоксов")
-    stack.quantity -= cost
+    if receipt is not None:
+        if receipt.fragment_item_id != body.item_id:
+            raise HTTPException(409, "Этот запрос уже использован для другого вида фрагмента")
+        gift = db.get(models.Item, receipt.gift_item_id)
+        return schemas.SweetGiftAssemblyOut(
+            item=_item_to_out(gift), remaining_fragments=receipt.remaining_fragments, replayed=True,
+        )
+
+    fragment = db.get(models.Item, body.item_id)
+    variant = GIFT_FRAGMENT_CODES.get(fragment.code) if fragment is not None else None
+    if variant is None:
+        raise HTTPException(404, "Фрагмент подарка не найден")
+    gift = db.query(models.Item).filter_by(code=f"sweet_gift_{variant}").one_or_none()
+    if gift is None:
+        raise HTTPException(503, "Подарок временно недоступен")
+    stack = db.query(models.InventoryItem).filter_by(user_id=user.id, item_id=fragment.id).with_for_update().one_or_none()
+    if stack is None or stack.quantity < GIFT_FRAGMENT_COST:
+        raise HTTPException(400, f"Нужно {GIFT_FRAGMENT_COST} фрагментов одного вида")
+    target = db.query(models.InventoryItem).filter_by(user_id=user.id, item_id=gift.id).with_for_update().one_or_none()
+    if target is not None and not 0 <= target.quantity < 2_000_000_000:
+        raise HTTPException(409, "Достигнут максимальный размер стака подарков")
+
+    stack.quantity -= GIFT_FRAGMENT_COST
     remaining = stack.quantity
-    if not stack.quantity:
+    if remaining == 0:
         db.delete(stack)
-    if target:
-        target.quantity += 1
+    if target is None:
+        db.add(models.InventoryItem(user_id=user.id, item_id=gift.id, quantity=1))
     else:
-        db.add(models.InventoryItem(user_id=user.id, item_id=box.id, quantity=1))
-    db.commit()
-    return {
-        "ok": True,
-        "item_name": box.name,
-        "item_icon": box.icon,
-        "remaining_fragments": remaining,
-        "fragment_assembly_cost": cost,
-    }
-
-
-@router.post("/inventory/assemble-fragments")
-def assemble_fragments(
-    user: models.User = Depends(current_user),
-    db: Session = Depends(get_db),
-):
-    """Assemble the fixed server-side fragment cost into one active Kovbox."""
-    begin_game_write(db)
-    fragment_item = db.query(models.Item).filter(models.Item.code == "box_fragment").first()
-    if not fragment_item:
-        raise HTTPException(404, "Предмет «Фрагмент ковбокса» не найден")
-    inventory = db.query(models.InventoryItem).filter(
-        models.InventoryItem.user_id == user.id,
-        models.InventoryItem.item_id == fragment_item.id,
-    ).first()
-    cost = models.LOOTBOX_FRAGMENT_COST
-    if not inventory or inventory.quantity < cost:
-        raise HTTPException(400, f"Нужно {cost} фрагментов для сборки")
-
-    now = models.now_utc()
-    level = _get_bp_level(db, user)
-    candidates = []
-    for pool in db.query(models.LootboxPool).all():
-        item = pool.item
-        if (
-            item is None
-            or not pool.is_active
-            or not pool.is_droppable
-            or pool.is_archived
-            or pool.opening_mode == "choice_v2"
-            or pool.code not in FRAGMENT_ASSEMBLY_WEIGHTS
-            or (pool.starts_at and now < pool.starts_at)
-            or (pool.ends_at and now >= pool.ends_at)
-            or (pool.min_user_level is not None and level < pool.min_user_level)
-            or (pool.max_user_level is not None and level > pool.max_user_level)
-        ):
-            continue
-        try:
-            _validate_openable_pool(db, pool, user)
-        except HTTPException:
-            continue
-        candidates.append(pool)
-    if not candidates:
-        raise HTTPException(503, "Нет активных ковбоксов для сборки")
-    ticket = secrets.randbelow(sum(FRAGMENT_ASSEMBLY_WEIGHTS[pool.code] for pool in candidates))
-    selected_pool = candidates[-1]
-    for pool in candidates:
-        ticket -= FRAGMENT_ASSEMBLY_WEIGHTS[pool.code]
-        if ticket < 0:
-            selected_pool = pool
-            break
-    lootbox_item = selected_pool.item
-
-    inventory.quantity -= cost
-    remaining_fragments = inventory.quantity
-    if inventory.quantity == 0:
-        db.delete(inventory)
-    target = db.query(models.InventoryItem).filter(
-        models.InventoryItem.user_id == user.id,
-        models.InventoryItem.item_id == lootbox_item.id,
-    ).first()
-    if target:
-        if target.quantity >= 2_000_000_000:
-            raise HTTPException(409, "Достигнут максимальный размер стака ковбоксов")
         target.quantity += 1
-    else:
-        db.add(models.InventoryItem(user_id=user.id, item_id=lootbox_item.id, quantity=1))
+    db.add(models.SweetGiftAssembly(
+        user_id=user.id, request_id=body.request_id, fragment_item_id=fragment.id,
+        gift_item_id=gift.id, remaining_fragments=remaining,
+    ))
+    result = schemas.SweetGiftAssemblyOut(item=_item_to_out(gift), remaining_fragments=remaining)
     db.commit()
-    return {
-        "ok": True,
-        "item_name": lootbox_item.name,
-        "item_icon": lootbox_item.icon,
-        "remaining_fragments": remaining_fragments,
-        "fragment_assembly_cost": cost,
-    }
+    return result

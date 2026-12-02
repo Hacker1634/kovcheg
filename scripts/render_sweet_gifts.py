@@ -1,17 +1,13 @@
 """Generate detailed printed cartons and studio renders for the sweet-gift shelf."""
-import argparse
-import gzip
-from math import cos, sin, pi, tau
-from pathlib import Path
+from math import cos, exp, sin, pi, tau
 from random import Random
-from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 import numpy as np
 
 from build_custom_models import Mesh, add, box, color, ellipsoid, material, mul, norm
 from build_wardrobe import FACES
-from render_winter_wheel import Renderer, LANCZOS
+from render_winter_wheel import LANCZOS
 
 GIFTS = {
     # Bounds, corner bevel, top taper, grip span and rise, colorway
@@ -33,240 +29,187 @@ def mix_color(a,b,amount):
     return tuple(round(x+(y-x)*amount) for x,y in zip(first,second))
 
 
-def snowflake(draw, x, y, radius, tint):
-    for i in range(6):
-        angle = i*tau/6
-        dx, dy = cos(angle), sin(angle)
-        draw.line(((x,y),(x+radius*dx,y+radius*dy)), fill=tint, width=max(1,round(radius*.046)))
-        bx, by = x+.62*radius*dx, y+.62*radius*dy
-        for direction in (-1,1):
-            t = angle+direction*.75
-            draw.line(((bx,by),(bx+.26*radius*cos(t),by+.26*radius*sin(t))), fill=tint,
-                      width=max(1,round(radius*.045)))
+def marshmallow(mesh, center, size, palette, angle):
+    pale, pink = palette
+    start = len(mesh.vertices)
+    sides, rows = 54, 29
+    for j in range(rows+1):
+        a = pi*j/rows
+        y = cos(a)
+        radius = sin(a)**.46
+        for i in range(sides):
+            b = tau*i/sides
+            d = radius * (1+.045*cos(5*b-2*a)+.019*sin(11*b+3*a))
+            u,w = d*cos(b), d*sin(b)
+            rot = (u*cos(angle)-y*sin(angle),u*sin(angle)+y*cos(angle),w)
+            pos = add(center,(rot[0]*size,rot[1]*size*.9,rot[2]*size))
+            normal = norm((rot[0],rot[1]*1.17,rot[2]))
+            mix = .5+.5*cos(3*b+4.4*a+.22*sin(7*b))
+            color = mix_color(pale,pink,mix*.9)
+            mesh.vertex(pos,normal,(*color,0,0,0,170,7,128-1))
+    for j in range(rows):
+        for i in range(sides):
+            a=start+j*sides+i
+            b=start+j*sides+(i+1)%sides
+            mesh.quad(a,b,b+sides,a+sides)
 
 
-def candy(size, style):
-    canvas = Image.new("RGBA", (256, 256))
-    draw = ImageDraw.Draw(canvas)
-    if style in ("ribbon", "caramel", "berry", "marshal", "gummy", "drops"):
-        hues = {
-            "ribbon": ("#c85176","#f3a5bf","#fff0de"),
-            "caramel": ("#af6135","#efa65e","#ffe3ae"),
-            "berry": ("#712d92","#cc71be","#ffb5d3"),
-            "marshal": ("#d879a8","#ffb0ca","#fff0e3"),
-            "gummy": ("#3b8f79","#84cc9d","#dbefa2"),
-            "drops": ("#366dab","#73b5ec","#cbeafb"),
-        }
-        deep, mid, light = hues[style]
-        if style in ("ribbon", "caramel", "berry"):
-            for wing in (-1, 1):
-                def reflect(points):
-                    return [(128 + wing*x, y) for x, y in points]
-                draw.polygon(reflect(((43,117),(105,84),(117,105),(110,121),(120,142),(109,167),(44,139))),
-                             fill=deep)
-                draw.polygon(reflect(((51,121),(109,90),(102,109),(74,126),(111,117),(106,131),(62,135))),
-                             fill=mid)
-                draw.line(reflect(((58,124),(95,111),(104,105))), fill=light, width=3)
-            draw.ellipse((63,78,193,179),fill=deep,outline=light,width=3)
-            for i in range(10):
-                draw.ellipse((68+i,83+i,188-i,172-i),fill=mix_color(deep,mid,.76+i*.019))
-            for rise in (0,15,30):
-                draw.arc((80,87+rise,182,154+rise),189,315,fill=light,width=4)
-        else:
-            for i in range(26, -1, -1):
-                tint = mix_color(deep,mid,1-i/32)
-                draw.rounded_rectangle((47+i//3,61+i,211-i//3,160+i),radius=38,fill=tint)
-            draw.rounded_rectangle((52,59,206,149),radius=37,fill=mid)
-            draw.rounded_rectangle((61,65,194,139),radius=34,outline=light,width=4)
-            for x in range(73,186,12):
-                draw.arc((x,63,x+29,148),80,245,fill=mix_color(mid,light,.59),width=3)
-    elif style in ("cocoa", "wafer", "praline", "buttons", "nougat"):
-        if style == "buttons":
-            for x,y,col in ((85,127,"#96736b"),(150,133,"#785746"),(121,87,"#ba7662")):
-                draw.ellipse((x-40,y-24,x+42,y+32),fill="#442422")
-                draw.ellipse((x-40,y-30,x+42,y+21),fill=col,outline="#e4a77d",width=2)
-                draw.arc((x-34,y-25,x+35,y+18),200,318,fill="#f3bd94",width=4)
-        elif style == "praline":
-            for i in range(30, -1, -1):
-                draw.rounded_rectangle((51,72+i,204,174+i),radius=45,
-                                       fill=mix_color("#3e1e1e","#8c4838",1-i/36))
-            draw.ellipse((53,58,203,169),fill="#8d4a39",outline="#d79871",width=3)
-            for k in range(4):
-                draw.arc((55+k*9,65+k*7,199-k*3,170-k*7),195,340,fill="#e1a36f",width=3)
-        else:
-            deep,mid,highlight = ("#4c2624","#884a39","#cd8a62")
-            if style == "wafer":
-                deep,mid,highlight = ("#81492a","#cc8f4b","#f3c387")
-            if style == "nougat":
-                deep,mid,highlight = ("#60322c","#a95d46","#f3c58f")
-            draw.polygon(((32,86),(157,55),(223,114),(223,142),(99,178),(32,118)),fill=deep)
-            draw.polygon(((32,86),(157,55),(223,114),(99,149)),fill=mid,outline=highlight,width=3)
-            for j in range(3):
-                for i in range(2):
-                    x=44+j*40+i*28
-                    y=87-j*10+i*27
-                    draw.polygon(((x,y),(x+32,y-8),(x+57,y+14),(x+25,y+23),
-                                  (x+25,y+29),(x,y+6)),fill=deep)
-                    shaped=((x,y),(x+31,y-8),(x+56,y+13),(x+25,y+22))
-                    draw.polygon(shaped,fill=mid,outline=highlight,width=2)
-            draw.line(((40,109),(98,162),(215,130)),fill=highlight,width=3)
-    else:
-        rng = Random({"pretzel":32,"cracker":42,"chips":52,"popcorn":62,"sticks":72}.get(style,82))
-        if style == "pretzel":
-            wire = Image.new("L", canvas.size)
-            path = ImageDraw.Draw(wire)
-            path.arc((40,72,148,177),170,475,fill=255,width=20)
-            path.arc((108,72,216,177),65,372,fill=255,width=20)
-            path.line(((62,152),(162,89),(192,149),(93,102)),fill=255,width=16,joint="curve")
-            shadow = Image.new("RGBA", canvas.size, "#8b4627")
-            canvas.paste(shadow,(0,4),wire)
-            canvas.paste(Image.new("RGBA",canvas.size,"#d59647"),(0,0),wire)
-            gloss = ImageDraw.Draw(canvas)
-            for _ in range(52):
-                x,y = rng.randrange(45,212),rng.randrange(76,174)
-                if wire.getpixel((x,y)):
-                    gloss.rounded_rectangle((x,y,x+3,y+1),radius=1,fill="#ffdfa1")
-        elif style in ("cracker", "sticks"):
-            for i in range(3):
-                inset = 11*i
-                rect=(52+inset,69+inset,184+inset,153+inset)
-                if style == "sticks":
-                    rect=(46+inset,89+20*i,191+inset,104+20*i)
-                draw.rounded_rectangle((rect[0],rect[1]+6,rect[2],rect[3]+6),radius=8,fill="#a35f2c")
-                draw.rounded_rectangle(rect,radius=8,fill="#dbab60",outline="#f7cf8b",width=3)
-                for _ in range(19):
-                    x,y=rng.randint(rect[0]+8,rect[2]-7),rng.randint(rect[1]+4,rect[3]-3)
-                    draw.ellipse((x,y,x+2,y+2),fill="#aa6939")
-        elif style == "popcorn":
-            for x,y,r in ((82,128,38),(161,133,39),(121,87,42)):
-                for a in range(0,6):
-                    angle=a*tau/6
-                    u,v=x+cos(angle)*r*.49,y+sin(angle)*r*.43
-                    draw.ellipse((u-r*.67,v-r*.53,u+r*.67,v+r*.53),fill="#e0a960",outline="#f0bc78",width=2)
-                    draw.ellipse((u-r*.64,v-r*.65,u+r*.57,v+r*.39),fill="#ffe4a8")
-                draw.ellipse((x-14,y-10,x+12,y+11),fill="#c68440")
-        else:
-            for x,y in ((118,128),(136,97)):
-                points = [(x+cos(i*tau/96)*(75+5*sin(i*.93)),y+sin(i*tau/96)*(38+5*cos(i*.62))) for i in range(96)]
-                draw.polygon(points,fill="#eeb762",outline="#ffe49f",width=3)
-                for w in range(-2,3):
-                    draw.arc((x-60,y-23+w*9,x+60,y+16+w*9),2,178,fill="#c48040",width=2)
-    crop = canvas.crop(canvas.getbbox())
-    crop.thumbnail((size, size), LANCZOS)
-    return crop
+def chocolate(mesh, center, scale, angle):
+    slab=Mesh()
+    cacao=material("#5a2a23",.04,.42)
+    box(slab,(0,-.015,0),(.62,.096,.43),cacao,bevel=.032)
+    for i in range(3):
+        for j in range(2):
+            x,z=(i-1)*.178,(j-.5)*.177
+            box(slab,(x,.043,z),(.165,.042,.167),material("#925645",.07,.36),bevel=.028)
+            box(slab,(x,.062,z),(.105,.014,.101),material("#ab7159",.08,.41),bevel=.007)
+    for x,z,w in ((-.23,.207,.04),(.10,.211,.024),(.258,.181,.045)):
+        ellipsoid(slab,(x,-.008,z),(w,.026,.024),material("#ac7351",.03,.54),sides=20,rows=12)
+    mesh.extend(slab,offset=center,scale=scale,yaw=angle)
 
 
-def emblem(size, code):
-    image = Image.new("RGBA", (size,size))
-    draw = ImageDraw.Draw(image)
-    x = y = size/2
-    radius = size*.41
-    if code == "north":
-        base,mid,foil = "#152e59","#edf8fd","#96d5ef"
-    else:
-        base,mid,foil = "#81283d","#fff1d2","#edbb70"
-    draw.ellipse((x-radius,y-radius,x+radius,y+radius),fill=base,outline=foil,width=max(2,size//41))
-    inner=radius*.86
-    draw.ellipse((x-inner,y-inner,x+inner,y+inner),outline=foil,width=max(1,size//97))
-    if code=="north":
-        snowflake(draw,x,y,radius*.62,mid)
-    else:
-        for i in range(24):
-            a=i*tau/24
-            rr=radius*(.54 if i%2==0 else .30)
-            if i==0:
-                points=[]
-            points.append((x+cos(a)*rr,y+sin(a)*rr))
-        draw.polygon(points,fill=mid,outline=foil,width=max(1,size//72))
-    return image
+def peanut(mesh, center, scale, angle):
+    nut = Mesh()
+    rows, sides = 26, 36
+    for j in range(rows+1):
+        a = pi*j/rows
+        x = cos(a)
+        shape = sin(a) * (1-.32*exp(-7*x*x))
+        for i in range(sides):
+            b = tau*i/sides
+            groove = .93+.05*cos(6*b+2*a)+.025*sin(13*b-5*a)
+            pos = (x*.17,shape*sin(b)*.077*groove,shape*cos(b)*.096*groove)
+            normal = norm((x*.55, sin(b)*shape, cos(b)*shape))
+            light = .55+.24*cos(a*5+b*7)+.09*sin(22*a-13*b)
+            skin = mix_color("#ad6940","#eec28a",light)
+            nut.vertex(pos,normal,(*skin,0,0,0,155,5,125))
+    for j in range(rows):
+        for i in range(sides):
+            a=j*sides+i
+            b=j*sides+(i+1)%sides
+            nut.quad(b,a,a+sides,b+sides)
+    mesh.extend(nut,offset=center,scale=scale,yaw=angle)
 
 
-def place(image, motif, x, y, angle=0):
-    if angle:
-        motif=motif.rotate(angle, resample=getattr(Image, "Resampling", Image).BICUBIC, expand=True)
-    image.paste(motif,(round(x-motif.width/2),round(y-motif.height/2)),motif)
+def dragee(mesh, center, tone, size, angle):
+    ellipsoid(mesh,center,(size*.85,size*.55,size),material(tone,.06,.36),
+              sides=34,rows=18,yaw=angle)
 
 
-def artwork(code,face,tones):
+def front_still_life(code):
+    mesh=Mesh()
+    if code in ("classic","large"):
+        marshmallow(mesh,(-.29,.155,.14),.195,("#fff1da","#ea668f"),-.36)
+        marshmallow(mesh,(.20,.05,.22),.15,("#fff4d2","#ed8bb5"),.77)
+        dragee(mesh,(.46,-.07,.21),"#d67cda",.114,.35)
+        dragee(mesh,(.14,-.12,.47),"#f9ba56",.105,.67)
+        dragee(mesh,(-.39,-.08,.42),"#e75867",.09,1.08)
+        if code=="classic":
+            marshmallow(mesh,(.15,.22,-.20),.22,("#fff4ed","#fa946e"),.6)
+            dragee(mesh,(-.53,-.06,.02),"#73c879",.10,.5)
+    if code=="chocolate":
+        chocolate(mesh,(-.17,.064,.06),1.22,-.32)
+        chocolate(mesh,(.13,.185,-.23),1.02,.37)
+        for x,y,z,tint in ((.42,.02,.37,"#cc4550"),(.28,.03,.44,"#e1ae47"),(.55,.02,.12,"#4a9d8d")):
+            dragee(mesh,(x,y,z),tint,.105,.27)
+        peanut(mesh,(-.38,-.045,.39),.72,-.8)
+        peanut(mesh,(-.49,-.02,.31),.65,.4)
+    if code=="snacks":
+        for x,y,z,s,a in ((-.29,.06,.13,1.8,.33),(.11,.145,-.12,1.65,-.48),
+                          (.32,-.01,.22,1.38,.66),(-.26,-.04,.46,.88,-.53),
+                          (.22,.06,.46,.80,-1.7),(-.43,-.04,-.10,.82,.6),
+                          (.48,-.01,-.06,1.12,-.75),(.04,.03,.05,1.15,.96)):
+            peanut(mesh,(x,y,z),s,a)
+        for i in range(19):
+            rng=Random(902+i)
+            x=rng.uniform(-.57,.57); z=rng.uniform(-.25,.49)
+            c=rng.choice(("#ffe2ac","#ead1a2","#be9356"))
+            dragee(mesh,(x,-.04+rng.random()*.04,z),c,.008+rng.random()*.025,x)
+    if code=="large":
+        chocolate(mesh,(.04,.15,-.14),.740,.34)
+        chocolate(mesh,(-.17,.11,.08),.61,-.85)
+        peanut(mesh,(.34,.04,.16),1.02,-.64)
+        peanut(mesh,(.45,.03,-.08),.87,.42)
+        dragee(mesh,(.40,-.016,.375),"#57af70",.092,-.44)
+    return mesh
+
+
+def render_prints(studio, folder):
+    photos = {}
+    for code in GIFTS:
+        path=folder/f"print-{code}.webp"
+        studio.render(front_still_life(code),path,1600,(-.12,.43,0,1.50))
+        art=Image.open(path).convert("RGBA")
+        art=art.crop(art.getchannel("A").getbbox())
+        art.thumbnail((684,533),LANCZOS)
+        photos[code]=art.copy()
+    return photos
+
+
+def artwork(code,face,tones,front):
     base,middle,ink,foil=tones
-    grid_y,grid_x=np.ogrid[:N,:N]
-    halo=np.exp(-(((grid_x-N*.42)/(N*.62))**2+((grid_y-N*.34)/(N*.69))**2))
-    texture=np.sin(grid_x*3.1)*np.sin(grid_y*3.1)*.52
-    texture=texture+np.random.default_rng(len(face)*41+len(code)).normal(0,.64,(N,N))
+    y,x=np.ogrid[:N,:N]
+    halo=np.exp(-(((x-N*.45)/(N*.73))**2+((y-N*.36)/(N*.69))**2))
+    rag=np.sin(x*2.35)*np.sin(y*2.44)*.51 + np.sin(x*.67+y*1.72)*.36
+    grain=np.random.default_rng(len(face)*41+len(code)).normal(0,.64,(N,N))
+    bevel = np.minimum(np.minimum(x,N-1-x),np.minimum(y,N-1-y))/32
+    edge = 1 - .16*np.exp(-bevel)
     pixels=np.empty((N,N,3),dtype=np.uint8)
     for channel,(low,high) in enumerate(zip(color(base),color(middle))):
-        pixels[:,:,channel]=np.clip(low+(high-low)*halo+texture,0,255)
+        pixels[:,:,channel]=np.clip((low+(high-low)*halo)*edge+rag+grain,0,255)
     image=Image.fromarray(pixels,"RGB")
     draw=ImageDraw.Draw(image)
-    rng=Random(len(code)*63+len(face))
-    accent=mix_color(middle,foil,.65)
-    fine=mix_color(middle,ink,.38)
-    for _ in range(380):
-        x,y=rng.randrange(24,745),rng.randrange(24,745)
-        r=rng.choice((1,1,1,2,3))
-        draw.ellipse((x-r,y-r,x+r,y+r),fill=mix_color(middle,fine,rng.uniform(.25,.78)))
+    edge_light=mix_color(foil,middle,.48)
+    trim=mix_color(foil,base,.54)
+    score=mix_color(base,middle,.22)
 
-    if code=="large":
-        for margins,width in ((29,7),(48,2),(61,2)):
-            draw.rounded_rectangle((margins,margins,N-margins,N-margins),radius=37,outline=accent,width=width)
-        draw.rounded_rectangle((329,0,439,N),radius=8,fill=mix_color(base,foil,.40))
-        for i in range(334,435):
-            draw.line((i,0,i,N),fill=mix_color(foil,ink,.46*sin(pi*(i-334)/100)))
-        for x in (347,421):
-            draw.line((x,0,x,N),fill=foil,width=3)
-        if face=="front":
-            place(image,emblem(337,"solstice"),384,382)
-            for x,y,r in ((167,180,60),(603,182,58),(170,598,61),(590,600,62)):
-                snowflake(draw,x,y,r,ink)
-        elif face!="bottom":
-            for x,y in ((172,191),(594,191),(175,578),(593,578)):
-                snowflake(draw,x,y,48,accent)
-        return image
-
-    for margin,width in ((35,7),(49,2)):
-        draw.rounded_rectangle((margin,margin,N-margin,N-margin),radius=36,outline=accent,width=width)
-    for x,y in ((112,117),(656,117),(112,651),(656,651)):
-        if code=="chocolate":
-            draw.polygon(((x,y-24),(x+26,y),(x,y+24),(x-26,y)),outline=foil,width=3)
-        else:
-            snowflake(draw,x,y,32,foil)
-    if face == "front":
-        key = {"classic": (("caramel",188,285,182,30),("ribbon",384,375,429,-18),("marshal",584,531,195,27)),
-               "chocolate": (("buttons",553,214,178,15),("cocoa",405,373,440,-17),("wafer",230,542,225,19)),
-               "snacks": (("chips",516,299,295,-16),("pretzel",339,394,344,19),("cracker",490,547,192,-28))}
-        draw.ellipse((124,126,644,646),outline=fine,width=3)
-        draw.ellipse((151,153,617,619),outline=accent,width=3)
-        for style,x,y,s,a in key[code]:
-            place(image,candy(s,style),x,y,a)
-    elif face in ("back", "left", "right"):
-        key={"classic":"ribbon","chocolate":"cocoa","snacks":"pretzel"}
-        motif=candy(89,key[code])
-        for i in range(3):
-            y=(i+1)*N/4
-            for x in (171,384,597):
-                place(image,motif,x,y,22*(-1 if i%2==0 else 1))
+    if face in ("top","bottom"):
+        fold = ((38, 40),(729,40),(736,729),(39,736))
+        draw.line((*fold, fold[0]),fill=edge_light,width=5,joint="curve")
+        inner = ((57,65),(707,65),(707,708),(62,708))
+        draw.line((*inner,inner[0]),fill=score,width=8,joint="curve")
+        draw.line((55,381,715,381),fill=score,width=5)
+        draw.line((55,386,715,386),fill=mix_color(base,ink,.2),width=2)
+        for corner in ((55,65,191,155),(577,615,706,705)):
+            x1,y1,x2,y2=corner
+            draw.line(((x1,y1),(x2,y2)),fill=score,width=3)
     else:
-        for x in (266,502):
-            snowflake(draw,x,384,53,accent)
+        draw.rounded_rectangle((24,29,744,739),radius=29,outline=trim,width=8)
+        draw.rounded_rectangle((39,44,729,724),radius=25,outline=edge_light,width=2)
+        if face!="front":
+            draw.line((44,649,724,649),fill=score,width=6)
+            draw.line((56,654,712,654),fill=mix_color(base,ink,.22),width=2)
+            draw.line((53,98,714,98),fill=trim,width=2)
+    if code=="large":
+        if face in ("left","right"):
+            draw.line((0,370,N,370),fill=trim,width=24)
+            draw.line((0,368,N,368),fill=edge_light,width=9)
+        else:
+            for i in range(344,424):
+                brightness=sin(pi*(i-344)/80) ** 2
+                draw.line((i,0,i,N),fill=mix_color(trim,foil,.61+.39*brightness))
+            for u in (349,417):
+                draw.line((u,0,u,N),fill=edge_light,width=2)
+    if face=="front":
+        for rx,ry,shade in ((272,202,trim),(253,185,edge_light)):
+            draw.arc((384-rx,382-ry,384+rx,382+ry),14,346,fill=shade,width=2)
+        alpha=front.getchannel("A")
+        shadow=Image.new("RGBA",front.size,mix_color(base,"#20162e",.73))
+        shadow.putalpha(alpha.filter(ImageFilter.GaussianBlur(12)).point(lambda a: round(a*.36)))
+        left=(N-front.width)//2
+        top=(N-front.height)//2 + 20
+        image.paste(shadow,(left,top+15),shadow)
+        image.paste(front,(left,top),front)
     return image
 
 
-def reward_icons(target):
-    for code in ("caramel","berry","marshal","gummy","drops","cocoa","wafer","praline","buttons","nougat",
-                 "pretzel","cracker","chips","popcorn","sticks","north","solstice"):
-        image=Image.new("RGBA",(192,192))
-        art=emblem(180,code) if code in ("north","solstice") else candy(162,code)
-        place(image,art,96,96)
-        image.save(target/f"prize-{code}.webp",quality=95,method=6)
-
-
-def coated_shell(mesh, code, dims, radius, taper, tones):
+def coated_shell(mesh, code, dims, radius, taper, tones, front):
     half=tuple(size/2 for size in dims)
     for name,n,u,v in FACES:
         cols,rows={
-            "front":(216,218), "back":(108,124), "top":(56,44), "bottom":(32,28),
+            "front":(216,218), "back":(108,124), "top":(87,67), "bottom":(85,65),
         }.get(name,(77,132))
-        image=artwork(code,name,tones).resize((cols+1,rows+1),LANCZOS)
+        image=artwork(code,name,tones,front).resize((cols+1,rows+1),LANCZOS)
         ink=np.asarray(image)
         offset=len(mesh.vertices)
         for j in range(rows+1):
@@ -347,45 +290,13 @@ def seals(mesh,dims,tones,code):
         ellipsoid(mesh,(0,-h*.395,z+.035),(.059,.046,.039),material("#ffd6a2",.42,.25),sides=25,rows=19)
 
 
-def carton(code,spec):
+def carton(code,spec,front):
     dims,radius,taper,handle,tones=spec
     m=Mesh()
-    coated_shell(m,code,dims,radius,taper,tones)
+    coated_shell(m,code,dims,radius,taper,tones,front)
     grip(m,dims[1]*.5-.016,handle,tones,code)
     seals(m,dims,tones,code)
     y=[p[1] for p,_,_ in m.vertices]
     pivot=(max(y)+min(y))/2
     m.vertices=[((p[0],p[1]-pivot,p[2]),n,s) for p,n,s in m.vertices]
     return m
-
-
-def main():
-    parser=argparse.ArgumentParser()
-    parser.add_argument("release",type=Path)
-    args=parser.parse_args()
-    target=args.release/"media"/"sweet-gifts"
-    target.mkdir(exist_ok=True)
-    reward_icons(target)
-    with TemporaryDirectory() as working:
-        folder=Path(working)
-        source=(args.release/"games"/"kovbox-view.js").read_text()
-        studio=Renderer(source,folder)
-        for code,spec in GIFTS.items():
-            mesh=carton(code,spec)
-            packed=mesh.encoded()
-            (target/f"{code}.bin").write_bytes(packed)
-            (target/f"{code}.bin.gz").write_bytes(gzip.compress(packed,compresslevel=7,mtime=0))
-            preview=folder/f"{code}.webp"
-            studio.render(mesh,preview,1200,(-.54,.26,0,1))
-            source=Image.open(preview).convert("RGBA")
-            cropped=source.crop(source.getchannel("A").getbbox())
-            cropped.thumbnail((666,666) if code=="large" else (620,620),LANCZOS)
-            image=Image.new("RGBA",(720,720))
-            image.paste(cropped,((720-cropped.width)//2,(720-cropped.height)//2))
-            image.save(target/f"{code}.webp",quality=95,method=6)
-            print(f"{code}: {len(mesh.vertices):,} vertices",flush=True)
-        studio.ctx.release()
-
-
-if __name__=="__main__":
-    main()

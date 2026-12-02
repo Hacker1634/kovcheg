@@ -23,6 +23,8 @@ from app.api.quiz import quiz_rewards_out, serialize_quiz_rewards
 from app.auth import is_admin, require_admin
 from app.db import begin_game_write, get_db
 from app.models import now_utc
+from app.gift_fragments import GIFT_FRAGMENT_CODES, RETIRED_FRAGMENT_ITEMS, gift_fragment_for_pool
+from app.sweet_gifts import GIFT_CODES, RETIRED_GIFT_PRIZES
 from app.winter_economy import SNOWFLAKE_CODE
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -175,7 +177,7 @@ def _wheel_prize_out(db: Session, p: models.WheelPrize) -> schemas.WheelPrizeOut
 
 @router.get("/meta", response_model=schemas.AdminMeta)
 def meta(db: Session = Depends(get_db)) -> schemas.AdminMeta:
-    items = db.query(models.Item).order_by(models.Item.name).all()
+    items = db.query(models.Item).filter(~models.Item.code.in_((*RETIRED_FRAGMENT_ITEMS, *RETIRED_GIFT_PRIZES))).order_by(models.Item.name).all()
     users = db.query(models.User).order_by(models.User.first_name).all()
     categories = db.query(models.ItemCategory).order_by(models.ItemCategory.sort_order, models.ItemCategory.name).all()
     return schemas.AdminMeta(
@@ -441,7 +443,7 @@ def delete_item_category(category_id: int, db: Session = Depends(get_db)) -> dic
 
 @router.get("/items", response_model=list[schemas.ItemOut])
 def list_items(db: Session = Depends(get_db)) -> list[schemas.ItemOut]:
-    rows = db.query(models.Item).order_by(models.Item.name).all()
+    rows = db.query(models.Item).filter(~models.Item.code.in_((*RETIRED_FRAGMENT_ITEMS, *RETIRED_GIFT_PRIZES))).order_by(models.Item.name).all()
     return [_item_out(i) for i in rows if not retired_character_item(i)]
 
 
@@ -1671,6 +1673,8 @@ def _validate_lootbox_entries(
     if missing:
         raise HTTPException(400, f"Предмет награды не найден: ID {min(missing)}")
     for item in items:
+        if item.code in (*RETIRED_FRAGMENT_ITEMS, *RETIRED_GIFT_PRIZES):
+            raise HTTPException(400, "Предмет больше недоступен")
         if item.lootbox_pool_code:
             raise HTTPException(400, "Ковбокс не может выпадать из ковбокса: это создаёт циклическую награду")
     if not is_active:
@@ -1714,7 +1718,7 @@ def _validate_lootbox_entries(
         item = item_map.get(entry.item_id)
         if item is None:
             raise HTTPException(400, "Выберите предмет награды")
-        if item.code not in {"box_fragment", SNOWFLAKE_CODE} and not item.skin_slot:
+        if item.code not in GIFT_FRAGMENT_CODES and item.code != SNOWFLAKE_CODE and not item.skin_slot:
             raise HTTPException(400, "В сундуке конкретным предметом может быть фрагмент, снежинки или скин")
 
 
@@ -1725,9 +1729,7 @@ def _replace_lootbox_entries(
     body: schemas.AdminLootboxBody | None = None,
 ) -> None:
     if pool.code in CANONICAL_CHEST_CODES and body is not None:
-        fragment = db.query(models.Item).filter(models.Item.code == "box_fragment").one_or_none()
-        if fragment is None:
-            raise HTTPException(409, "Фрагмент ковбокса не настроен")
+        fragment = gift_fragment_for_pool(db, pool.code)
         pool.entries.clear()
         for star, kind, low, high in (
             (1, "xp", body.star1_xp_min, body.star1_xp_max),
@@ -1792,7 +1794,7 @@ def admin_list_lootboxes(
     rarity: str | None = None,
     db: Session = Depends(get_db),
 ) -> list[schemas.AdminLootboxOut]:
-    query = db.query(models.LootboxPool)
+    query = db.query(models.LootboxPool).filter(~models.LootboxPool.code.in_(("consolation", *GIFT_CODES)))
     if q:
         term = f"%{q.strip()}%"
         query = query.filter((models.LootboxPool.name.ilike(term)) | (models.LootboxPool.code.ilike(term)))
@@ -1869,10 +1871,8 @@ def admin_update_lootbox(
 ) -> schemas.AdminLootboxOut:
     begin_game_write(db)
     pool = db.query(models.LootboxPool).filter(models.LootboxPool.id == pool_id).first()
-    if pool is None:
+    if pool is None or pool.code in ("consolation", *GIFT_CODES):
         raise HTTPException(404, "Ковбокс не найден")
-    if pool.code == "consolation":
-        raise HTTPException(400, "Утешительный ковбокс автоматически повторяет настройки бронзового")
     if body.code != pool.code:
         raise HTTPException(400, "Внутренний ID нельзя менять; используйте дублирование")
     effective_mode = body.opening_mode or pool.opening_mode
@@ -1924,7 +1924,7 @@ def admin_duplicate_lootbox(
     db: Session = Depends(get_db),
 ) -> schemas.AdminLootboxOut:
     source = db.query(models.LootboxPool).filter(models.LootboxPool.id == pool_id).first()
-    if source is None:
+    if source is None or source.code in ("consolation", *GIFT_CODES):
         raise HTTPException(404, "Ковбокс не найден")
     copied = schemas.AdminLootboxBody(
         code=body.code,
@@ -1970,7 +1970,7 @@ def admin_duplicate_lootbox(
 def admin_archive_lootbox(pool_id: int, db: Session = Depends(get_db)) -> schemas.AdminLootboxOut:
     begin_game_write(db)
     pool = db.query(models.LootboxPool).filter(models.LootboxPool.id == pool_id).first()
-    if pool is None:
+    if pool is None or pool.code in ("consolation", *GIFT_CODES):
         raise HTTPException(404, "Ковбокс не найден")
     pool.is_archived = True
     pool.is_droppable = False

@@ -286,8 +286,7 @@ class TreeDecorationRequest(BaseModel):
 class ProfilePayload(BaseModel):
     user: UserOut
     bp_level: int = 0
-    fragment_assembly_cost: int = 10
-    failure_fragment_cost: int = 10
+    gift_fragment_cost: int = 10
     inventory: list[InventoryItemOut]
     skin_inventory: list[InventoryItemOut] = Field(default_factory=list)
     skin_catalog: list[ItemOut] = Field(default_factory=list)
@@ -793,6 +792,12 @@ class OpenLootboxRequest(BaseModel):
     request_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class SweetGiftAssemblyOut(BaseModel):
+    item: ItemOut
+    remaining_fragments: int
+    replayed: bool = False
+
+
 class ChooseLootboxRequest(BaseModel):
     opening_id: StrictInt = Field(gt=0)
     request_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
@@ -960,7 +965,7 @@ class AdminLootboxBody(BaseModel):
                 + (self.special_item_chance or 0)
                 + (self.super_special_item_chance or 0)
             )
-            if self.code not in {"common", "rare", "epic", "seasonal", "consolation"} and pool_total > 100:
+            if self.code not in {"common", "rare", "epic", "seasonal"} and pool_total > 100:
                 raise ValueError(f"Сумма шансов пулов не может превышать 100% (сейчас {pool_total}%)")
         elif self.is_active and random_total != 100:
             raise ValueError(f"Сумма шансов обычных наград должна быть ровно 100% (сейчас {random_total}%)")

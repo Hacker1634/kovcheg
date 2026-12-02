@@ -8,42 +8,44 @@ from app.api._helpers import sync_lootbox_shop_product
 from app.players import is_bound_admin
 
 GIFT_MODE = "sweet_gift"
-ASSETS = "/static/releases/winter-2026-r69/media/sweet-gifts/"
+ASSETS = "/static/releases/winter-2026-r70/media/sweet-gifts/"
+PACK_ART = "/static/releases/winter-2026-r70/media/products/"
+SNACK_ART = "/static/img/items/catalog/"
 PRIZES = {
     "Сладости": {
-        "caramel": "Сливочная карамель",
-        "berry": "Ягодная конфета",
-        "marshal": "Клубнично-ванильный маршмэллоу",
-        "gummy": "Жевательный мармелад",
-        "drops": "Фруктовое драже",
+        "zerfer_marshmallow_duo": ("Маршмэллоу Zerfer Duo", PACK_ART + "zerfer-duo-front.jpeg"),
+        "babyfox_hippos": ("Мармелад Babyfox «Бегемотики»", PACK_ART + "babyfox_hippos.jpeg"),
+        "skittles": ("Skittles Sour", PACK_ART + "skittles-sour.png"),
+        "orbit_white_mint": ("Orbit White «Нежная мята»", PACK_ART + "orbit_white_mint.jpeg"),
     },
     "Шоколад": {
-        "cocoa": "Плитка молочного шоколада",
-        "wafer": "Шоколадная вафля",
-        "praline": "Конфета с пралине",
-        "buttons": "Шоколадное драже",
-        "nougat": "Шоколадный батончик с нугой",
+        "milky_way": ("Шоколадный батончик Milky Way", PACK_ART + "milky_way.jpeg"),
+        "mms_peanut": ("M&M’s с арахисом и шоколадом", PACK_ART + "mms_peanut.jpeg"),
+        "orion_fresh_pie_passionfruit": ("Orion Fresh Pie «Маракуйя»", PACK_ART + "orion_fresh_pie_passionfruit.jpeg"),
     },
     "Снеки": {
-        "pretzel": "Солёные крендельки",
-        "cracker": "Сливочные крекеры",
-        "chips": "Картофельные чипсы",
-        "popcorn": "Попкорн",
-        "sticks": "Хрустящие соломки",
-    },
-    "Знаки": {
-        "north": "Знак «Северное сияние»",
-        "solstice": "Знак «Зимнее солнце»",
+        "peanut_cheese": ("Арахис со вкусом сыра", SNACK_ART + "peanut_cheese.jpeg"),
+        "peanut_crayfish_dill": ("Арахис со вкусом раков и укропа", SNACK_ART + "peanut_crayfish_dill.jpeg"),
+        "peanut_sourcream_onion": ("Арахис со вкусом сметаны и лука", SNACK_ART + "peanut_sourcream_onion.jpeg"),
+        "peanut_flavour_mix": ("Арахис, ассорти вкусов", SNACK_ART + "peanut_flavour_mix.jpeg"),
     },
 }
 GIFTS = {
-    # Variant, in-game price, number of different items, eligible prize groups.
     "classic": ("Обычный подарок", 2000, 3, ("Сладости",)),
     "chocolate": ("Шоколадный подарок", 2500, 3, ("Шоколад",)),
     "snacks": ("Снековый подарок", 2250, 3, ("Снеки",)),
     "large": ("Большой подарок", 3500, 5, tuple(PRIZES)),
 }
 GIFT_CODES = tuple(f"sweet-gift-{variant}" for variant in GIFTS)
+PRIZE_REPLACEMENTS = {
+    "caramel": "skittles", "berry": "skittles", "marshal": "zerfer_marshmallow_duo",
+    "gummy": "babyfox_hippos", "drops": "skittles", "cocoa": "milky_way",
+    "wafer": "orion_fresh_pie_passionfruit", "praline": "mms_peanut", "buttons": "mms_peanut",
+    "nougat": "milky_way", "pretzel": "peanut_flavour_mix", "cracker": "peanut_sourcream_onion",
+    "chips": "peanut_cheese", "popcorn": "peanut_flavour_mix", "sticks": "peanut_crayfish_dill",
+    "north": "skittles", "solstice": "mms_peanut",
+}
+RETIRED_GIFT_PRIZES = tuple(f"sweet_prize_{variant}" for variant in PRIZE_REPLACEMENTS)
 
 
 def prize_codes(variant: str) -> set[str]:
@@ -69,7 +71,7 @@ def gift_entries(pool: models.LootboxPool) -> list[models.LootboxPoolEntry]:
 
 
 def seed_sweet_gifts(db: Session) -> None:
-    key = "2026-12-sweet-gifts-v1"
+    key = "2026-12-sweet-gifts-model-prizes-v2"
     if db.execute(text("SELECT 1 FROM maintenance_migrations WHERE key=:key"), {"key": key}).first():
         return
 
@@ -79,37 +81,77 @@ def seed_sweet_gifts(db: Session) -> None:
 
     prizes = {}
     for category, group in PRIZES.items():
-        for variant, name in group.items():
+        for variant, (name, art) in group.items():
             code = f"sweet_prize_{variant}"
-            art = f"{ASSETS}prize-{variant}.webp"
-            item = models.Item(
-                code=code, name=name, category=category, icon="✦", image_url=art,
-                can_gift=True, can_activate=False,
-                rarity="Редкий" if category == "Знаки" else "Обычный",
-            )
-            prizes[code] = item
-            db.add(item)
+            item = db.query(models.Item).filter_by(code=code).one_or_none()
+            if item is None:
+                item = models.Item(
+                    code=code, name=name, category=category, icon="✦", image_url=art,
+                    can_gift=True, can_activate=False, rarity="Обычный",
+                )
+                db.add(item)
+            prizes[variant] = item
+    db.flush()
 
     for order, (variant, (name, price, slots, groups)) in enumerate(GIFTS.items(), start=80):
         code = f"sweet-gift-{variant}"
         art = f"{ASSETS}{variant}.webp"
-        item = models.Item(
-            code=f"sweet_gift_{variant}", name=name, category="Сладкие подарки",
-            icon="🎁", image_url=art, lootbox_pool_code=code, can_gift=True, can_activate=False,
-        )
-        pool = models.LootboxPool(
-            code=code, name=name, item=item, image_url=art, open_image_url=art,
-            opening_mode=GIFT_MODE, guaranteed_slots=slots, allow_duplicates=False,
-            is_active=True, is_droppable=False, assembly_weight=0,
-            sale_price=price, sale_currency="kovbucks", sort_order=order,
-        )
+        pool = db.query(models.LootboxPool).filter_by(code=code).one_or_none()
+        if pool is None:
+            item = models.Item(
+                code=f"sweet_gift_{variant}", name=name, category="Сладкие подарки",
+                icon="🎁", image_url=art, lootbox_pool_code=code, can_gift=True, can_activate=False,
+            )
+            pool = models.LootboxPool(
+                code=code, name=name, item=item,
+                opening_mode=GIFT_MODE, guaranteed_slots=slots, allow_duplicates=False,
+                is_active=True, is_droppable=False, assembly_weight=0,
+                sale_price=price, sale_currency="kovbucks", sort_order=order,
+            )
+            db.add(pool)
+        else:
+            pool.version += 1
+            pool.item.image_url = art
+        pool.image_url = pool.open_image_url = art
         pool.entries = [
-            models.LootboxPoolEntry(item=prizes[f"sweet_prize_{prize}"], weight=1, sort_order=index)
+            models.LootboxPoolEntry(item=prizes[prize], weight=1, sort_order=index)
             for index, prize in enumerate(prize for category in groups for prize in PRIZES[category])
         ]
-        db.add(pool)
         db.flush()
         sync_lootbox_shop_product(db, pool)
+
+    for variant, replacement in PRIZE_REPLACEMENTS.items():
+        old = db.query(models.Item).filter_by(code=f"sweet_prize_{variant}").one_or_none()
+        if old is None:
+            continue
+        target = prizes[replacement]
+        for stack in db.query(models.InventoryItem).filter_by(item_id=old.id):
+            existing = db.query(models.InventoryItem).filter_by(user_id=stack.user_id, item_id=target.id).one_or_none()
+            if existing is None:
+                stack.item_id = target.id
+            else:
+                if existing.quantity > 2_000_000_000 - stack.quantity:
+                    raise RuntimeError("The replacement prize exceeds the inventory limit")
+                existing.quantity += stack.quantity
+                db.delete(stack)
+        for listing in db.query(models.MarketListing).filter_by(item_id=old.id, is_active=True):
+            listing.item_id = target.id
+        for gift in db.query(models.PendingLoginGift).filter_by(item_id=old.id, delivered_at=None):
+            gift.item_id = target.id
+        for task in db.query(models.Task).filter_by(reward_item_id=old.id):
+            task.reward_item_id = target.id
+        for quiz in db.query(models.Quiz).filter_by(prize_item_code=old.code):
+            quiz.prize_item_code, quiz.prize_label = target.code, target.name
+        for model in (models.WheelPrize, models.BattlePassReward):
+            for reward in db.query(model).filter_by(item_code=old.code):
+                reward.item_code, reward.label, reward.icon = target.code, target.name, target.image_url
+        for entry in db.query(models.LootboxPoolEntry).filter_by(item_id=old.id):
+            entry.item_id = target.id
+        for product in db.query(models.ShopProduct).filter_by(item_id=old.id):
+            product.is_active = False
+        old.can_activate = old.can_gift = False
+        db.flush()
+
     db.execute(text("INSERT INTO maintenance_migrations(key) VALUES (:key)"), {"key": key})
 
 

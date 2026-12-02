@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.gift_fragments import gift_fragment_code, seed_gift_fragments
 from app import models
 from app.api._helpers import return_market_listing_to_seller, sync_lootbox_shop_product
 from app.players import PLAYER_BINDINGS
@@ -69,13 +70,10 @@ def _ensure_item_category(db: Session, name: str, sort_order: int) -> models.Ite
     return category
 
 
-def _seed_catalog_snacks(db: Session, fragment: models.Item) -> None:
+def _seed_catalog_snacks(db: Session) -> None:
     """Add the pre-launch snack catalogue once, without refilling sold stock."""
     snack_category = _ensure_item_category(db, "Снеки", 20)
     sweets_category = _ensure_item_category(db, "Сладости", 30)
-    fragment_category = _ensure_item_category(db, "Фрагменты", 10)
-    if fragment.category != fragment_category.name:
-        fragment.category = fragment_category.name
 
     for code, name, filename, price, stock in (*CATALOG_SNACKS, *CATALOG_SWEETS):
         category = snack_category if code.startswith("solonina_") else sweets_category
@@ -138,9 +136,6 @@ ITEM_ICON_BY_CODE: dict[str, str] = {
     "lootbox_legendary": "/static/img/items/lootbox_legendary.png",
     "lootbox_seasonal": "/static/img/items/lootbox_seasonal.png",
     "lootbox_mega": "/static/img/items/lootbox_mega.png",
-    "lootbox_consolation": "/static/img/items/lootbox_consolation.png",
-    "box_fragment": "/static/img/items/box_fragment.svg",
-    "failure_fragment": "/static/img/items/failure_fragment.png",
 }
 
 TASK_ICON_BY_NAME: dict[str, str] = {
@@ -961,39 +956,9 @@ def seed(db: Session) -> None:
         rarity="Мега",
         lootbox_pool_code="mega",
     )
-    fragment = _get_or_create_item(
-        db, "box_fragment",
-        name="Фрагмент ковбокса",
-        icon="/static/img/items/box_fragment.svg",
-        category="Ресурсы",
-        rarity="Обычный",
-    )
-    fragment.description = ""
-    failure_fragment = _get_or_create_item(
-        db, "failure_fragment",
-        name="Фрагмент неудачи",
-        icon="/static/img/items/failure_fragment.png",
-        category="Фрагменты",
-        rarity="Редкий",
-        can_gift=True,
-        can_activate=True,
-    )
-    failure_fragment.description = ""
-    failure_fragment.image_url = "/static/img/items/failure_fragment.png"
+    gift_fragments = seed_gift_fragments(db)
     _ensure_item_category(db, "Кастом", 40)
     seed_character_wardrobe(db)
-    consolation_item = _get_or_create_item(
-        db, "lootbox_consolation",
-        name="Утешительный ковбокс",
-        icon="/static/img/items/lootbox_consolation.png",
-        category="Ковбоксы",
-        rarity="Секретный",
-        can_gift=True,
-        can_activate=False,
-        lootbox_pool_code="consolation",
-    )
-    consolation_item.description = ""
-    consolation_item.image_url = "/static/img/items/lootbox_consolation.png"
     canonical_lootbox_items = {
         "common": (lootbox_common, "Бронзовый ковбокс", "Бронзовый", "/static/img/items/lootbox_common.png"),
         "rare": (lootbox_rare, "Серебряный ковбокс", "Серебряный", "/static/img/items/lootbox_rare.png"),
@@ -1025,7 +990,7 @@ def seed(db: Session) -> None:
         lootbox_item.lootbox_pool_code = code
         lootbox_item.category = "Ковбоксы"
     db.flush()
-    _seed_catalog_snacks(db, fragment)
+    _seed_catalog_snacks(db)
 
     # Seed lootbox pools
     created_pool_codes: set[str] = set()
@@ -1047,7 +1012,6 @@ def seed(db: Session) -> None:
         "legendary": _fill_pool("legendary"),
         "seasonal": _fill_pool("seasonal"),
         "mega": _fill_pool("mega"),
-        "consolation": _fill_pool("consolation"),
     }
     # Canonical pre-launch prices. These managed products are synced to
     # the real shop below, so purchase price never comes from the client.
@@ -1058,7 +1022,6 @@ def seed(db: Session) -> None:
         "legendary": 1_180,
         "seasonal": 450,
         "mega": 1_580,
-        "consolation": None,
     }
     for code in created_pool_codes:
         pools[code].sale_price = default_sale_prices[code]
@@ -1073,7 +1036,6 @@ def seed(db: Session) -> None:
         "epic": ((2, 3), (6, 13), (60, 120), 30),
         "legendary": ((3, 4), (13, 26), (120, 250), 100),
         "seasonal": ((2, 3), (10, 20), (80, 180), 50),
-        "consolation": ((1, 2), (3, 8), (30, 70), 25),
     }
     prize_codes = [row[0] for row in (*CATALOG_SNACKS, *CATALOG_SWEETS)]
     prize_items = (
@@ -1090,7 +1052,7 @@ def seed(db: Session) -> None:
         pool.entries.clear()
         pool.entries.extend([
             models.LootboxPoolEntry(
-                reward_kind="item", item_id=fragment.id,
+                reward_kind="item", item_id=gift_fragments[gift_fragment_code(code)].id,
                 amount_min=fragment_range[0], amount_max=fragment_range[1],
                 weight=100, is_guaranteed=True, is_active=True, sort_order=0,
             ),
@@ -1137,7 +1099,7 @@ def seed(db: Session) -> None:
         mega_pool.guaranteed_slots = 3
         mega_pool.allow_duplicates = False
         defaults = [
-            ("item", fragment.id, 2, 4, 20),
+            ("item", gift_fragments["sweet_fragment_classic"].id, 2, 4, 20),
             ("xp", None, 10, 23, 20),
             ("kovbucks", None, 100, 250, 20),
         ]
@@ -1159,20 +1121,6 @@ def seed(db: Session) -> None:
         if "mega" not in created_pool_codes:
             mega_pool.version += 1
 
-    consolation_pool = pools["consolation"]
-    consolation_pool.item_id = consolation_item.id
-    consolation_item.lootbox_pool_code = "consolation"
-    consolation_pool.sale_price = None
-    consolation_pool.sale_currency = "kovbucks"
-    consolation_pool.is_droppable = False
-    consolation_pool.assembly_weight = 0
-    consolation_pool.is_archived = False
-    if "consolation" in created_pool_codes:
-        consolation_pool.name = "Утешительный ковбокс"
-        consolation_pool.rarity = "Секретный"
-        consolation_pool.image_url = "/static/img/items/lootbox_consolation.png"
-        consolation_pool.open_image_url = "/static/img/items/lootbox_consolation_open.png"
-        consolation_pool.sort_order = 99
     pool_defaults = {
         code: (name, rarity, image_url)
         for code, (_, name, rarity, image_url) in canonical_lootbox_items.items()
@@ -1204,7 +1152,7 @@ def seed(db: Session) -> None:
                 else f"/static/img/items/lootbox_{code}_open.png"
             ),
         )
-        for code in ("common", "rare", "epic", "legendary", "seasonal", "mega", "consolation")
+        for code in ("common", "rare", "epic", "legendary", "seasonal", "mega")
     }
     for code, (closed_path, open_path) in visual_paths.items():
         pool = pools[code]
@@ -1273,7 +1221,7 @@ def seed(db: Session) -> None:
                     weight=70, is_guaranteed=False, is_active=True, sort_order=0,
                 ),
                 models.LootboxPoolEntry(
-                    reward_kind="item", item_id=fragment.id,
+                    reward_kind="item", item_id=gift_fragments[gift_fragment_code(code)].id,
                     amount_min=fragments, amount_max=fragments,
                     weight=30, is_guaranteed=False, is_active=True, sort_order=1,
                 ),
@@ -1283,7 +1231,6 @@ def seed(db: Session) -> None:
         retired_map = {
             "legendary": "epic",
             "mega": "seasonal",
-            "consolation": "common",
         }
 
         def _merge_inventory(source: models.Item, target: models.Item) -> None:
@@ -1358,47 +1305,6 @@ def seed(db: Session) -> None:
         )
         db.flush()
 
-    # The consolation box is assembled from failure fragments and must remain
-    # separate from the four boxes sold in the shop.  The previous four-box
-    # migration retired it together with obsolete commercial boxes; restore it
-    # once without touching any player inventory.
-    consolation_key = "2026-08-01-consolation-kovbox-v1"
-    consolation_done = db.execute(
-        text("SELECT 1 FROM maintenance_migrations WHERE key = :key"),
-        {"key": consolation_key},
-    ).first()
-    if consolation_done is None:
-        consolation_item.name = "Утешительный ковбокс"
-        consolation_item.icon = "/static/img/items/lootbox_consolation.png"
-        consolation_item.image_url = "/static/img/items/lootbox_consolation.png"
-        consolation_item.category = "Ковбоксы"
-        consolation_item.rarity = "Утешительный"
-        consolation_item.description = ""
-        consolation_item.can_gift = True
-        consolation_item.can_activate = False
-        consolation_item.lootbox_pool_code = "consolation"
-        consolation_pool.item_id = consolation_item.id
-        consolation_pool.name = "Утешительный ковбокс"
-        consolation_pool.description = ""
-        consolation_pool.rarity = "Утешительный"
-        consolation_pool.image_url = "/static/img/items/lootbox_consolation.png"
-        consolation_pool.open_image_url = "/static/img/items/lootbox_consolation.png"
-        consolation_pool.opening_mode = "chest_v2"
-        consolation_pool.is_active = True
-        consolation_pool.is_archived = False
-        consolation_pool.is_droppable = False
-        consolation_pool.sale_price = None
-        consolation_pool.assembly_weight = 0
-        consolation_pool.sort_order = 99
-        consolation_pool.guaranteed_slots = 1
-        consolation_pool.allow_duplicates = False
-        consolation_pool.version += 1
-        db.execute(
-            text("INSERT INTO maintenance_migrations(key) VALUES (:key)"),
-            {"key": consolation_key},
-        )
-        db.flush()
-
     # Canonical four-box editor: independent low-star ranges and per-transition
     # star-upgrade chances. The rows are server-owned configuration records;
     # the player still receives exactly one reward per opening.
@@ -1420,7 +1326,7 @@ def seed(db: Session) -> None:
                     weight=100, is_guaranteed=True, is_active=True, sort_order=101,
                 ),
                 models.LootboxPoolEntry(
-                    reward_kind="item", item_id=fragment.id, amount_min=1, amount_max=1,
+                    reward_kind="item", item_id=gift_fragments[gift_fragment_code(code)].id, amount_min=1, amount_max=1,
                     weight=100, is_guaranteed=True, is_active=True, sort_order=102,
                 ),
                 models.LootboxPoolEntry(
@@ -1428,7 +1334,7 @@ def seed(db: Session) -> None:
                     weight=100, is_guaranteed=True, is_active=True, sort_order=201,
                 ),
                 models.LootboxPoolEntry(
-                    reward_kind="item", item_id=fragment.id, amount_min=2, amount_max=2,
+                    reward_kind="item", item_id=gift_fragments[gift_fragment_code(code)].id, amount_min=2, amount_max=2,
                     weight=100, is_guaranteed=True, is_active=True, sort_order=202,
                 ),
             ])
@@ -1567,7 +1473,7 @@ def seed(db: Session) -> None:
             ("300 Ковбаксов", "coins", 300, None, 15),
             ("500 Ковбаксов", "coins", 500, None, 8),
             ("Бронзовый ковбокс", "item", 1, "lootbox_common", 1),
-            ("Фрагмент ковбокса", "item", 1, "box_fragment", 1),
+            (gift_fragments["sweet_fragment_chocolate"].name, "item", 1, "sweet_fragment_chocolate", 1),
         )
         wheel_rows = db.query(models.WheelPrize).order_by(
             models.WheelPrize.sort_order, models.WheelPrize.id

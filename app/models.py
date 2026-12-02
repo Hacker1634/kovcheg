@@ -22,8 +22,6 @@ from app.db import Base
 
 # The client receives this value through ProfilePayload and never chooses how
 # many fragments the server consumes.
-LOOTBOX_FRAGMENT_COST = 10
-FAILURE_FRAGMENT_COST = 10
 
 
 def now_utc() -> datetime:
@@ -205,6 +203,24 @@ class InventoryItem(Base):
 
     user: Mapped[User] = relationship("User", back_populates="inventory")
     item: Mapped[Item] = relationship("Item")
+
+
+class SweetGiftAssembly(Base):
+    """Receipt for a single successful gift assembly."""
+
+    __tablename__ = "sweet_gift_assemblies"
+    __table_args__ = (
+        UniqueConstraint("user_id", "request_id", name="uq_sweet_gift_assembly_request"),
+        CheckConstraint("remaining_fragments >= 0", name="ck_sweet_gift_remaining_fragments"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    fragment_item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), nullable=False)
+    gift_item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), nullable=False)
+    remaining_fragments: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
 
 class Task(Base):

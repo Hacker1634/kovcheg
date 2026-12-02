@@ -16,7 +16,7 @@ from app.casino_math import (
     DICE_EVEN_PAYOUT_PERCENT, DICE_EXACT_PAYOUT_PERCENT, RISKWHEEL_PAYOUTS,
     ROCKET_MAX_MULTIPLIER, ROULETTE_PAYOUTS, VAULT_KEYS, VAULT_PAYOUTS,
 )
-from app.access import FAILURE_FRAGMENTS_ENABLED, can_use_clicker
+from app.access import can_use_clicker
 from app.api import _casino_wallet as casino_wallet
 from app.api._helpers import ensure_wallet, require_open_section
 from app.auth import current_user
@@ -237,7 +237,6 @@ def arcade_bet(
 CASINO_GAMES = {"riskwheel", "dice", "rocket", "vault"}
 CASINO_MIN_BET = 100
 CASINO_MAX_BET = 10_000
-FAILURE_FRAGMENT_MIN_BET = 100
 ROCKET_GROWTH_PER_SECOND = 0.25
 
 
@@ -261,30 +260,6 @@ def _rocket_crash_point() -> float:
 
 def _new_rocket_outcome() -> dict:
     return casino_math.rocket_outcome(_rocket_crash_point())
-
-
-def _grant_failure_fragment(db: Session, user: models.User, bet: int, payout: int) -> tuple[int, int]:
-    """Grant one fragment for a meaningful loss, inside the round transaction."""
-    if not FAILURE_FRAGMENTS_ENABLED or bet < FAILURE_FRAGMENT_MIN_BET or payout * 2 > bet:
-        return 0, 0
-    fragment = db.query(models.Item).filter(models.Item.code == "failure_fragment").one_or_none()
-    if fragment is None:
-        # A missing optional reward must never prevent settlement of the
-        # player's already-paid casino round.
-        return 0, 0
-    stack = db.query(models.InventoryItem).filter(
-        models.InventoryItem.user_id == user.id,
-        models.InventoryItem.item_id == fragment.id,
-    ).one_or_none()
-    if stack is None:
-        stack = models.InventoryItem(user_id=user.id, item_id=fragment.id, quantity=1)
-        db.add(stack)
-    else:
-        if stack.quantity >= 2_000_000_000:
-            raise HTTPException(409, "Достигнут максимальный размер стака")
-        stack.quantity += 1
-    db.flush()
-    return 1, stack.quantity
 
 
 def _rocket_progress(row: models.CasinoRound, now: datetime | None = None) -> dict:
@@ -419,8 +394,6 @@ def _paid_spin(db: Session, user: models.User, account: models.CasinoWallet, *,
             raise HTTPException(409, "Этот раунд уже проведён с другой ставкой")
         outcome = json.loads(row.outcome)
         payout = row.payout
-        awarded = 0
-        count = 0
     else:
         cash_before = account.cash
         cash_used, bonus_used = casino_wallet.spend(account, amount, use_bonus=game == "slots")
@@ -437,11 +410,10 @@ def _paid_spin(db: Session, user: models.User, account: models.CasinoWallet, *,
             payout=payout, outcome=json.dumps(outcome), settled=True,
         )
         _record_casino_funding(db, row, cash_used, bonus_used)
-        awarded, count = _grant_failure_fragment(db, user, amount, payout)
         db.commit()
     return {
         **outcome, "ok": True, "payout": payout, "wallet": casino_wallet.snapshot(user, account),
-        "replayed": replayed, "failure_fragment_awarded": awarded, "failure_fragment_count": count,
+        "replayed": replayed,
     }
 
 
@@ -645,15 +617,12 @@ def _settle_casino_round(
             raise HTTPException(status_code=409, detail="Достигнут максимальный баланс ковбаксов")
         wallet.balance += payout
         db.add(models.Transaction(recipient_id=user.id, amount=payout, note=f"casino:win:{row.game}"))
-    awarded_fragment, fragment_count = _grant_failure_fragment(db, user, row.bet, payout)
     db.flush()
     db.commit()
     response = {
         "ok": True,
         "payout": payout,
         "wallet": casino_wallet.snapshot(user, account or db.get(models.CasinoWallet, user.id)),
-        "failure_fragment_awarded": awarded_fragment,
-        "failure_fragment_count": fragment_count,
     }
     if not account:
         response["balance"] = response["wallet"]["main_balance"]

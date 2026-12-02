@@ -38,6 +38,10 @@ if mesh_index.is_file() and b'"wardrobe_' in mesh_index.read_bytes():
 for file in (static / "img").rglob("*"):
     if file.is_file() and file.suffix.lower() in suffixes:
         paths.add("/static/" + file.relative_to(static).as_posix())
+if (release / "pages" / "gift-opening.js").is_file():
+    retired = {"box_fragment.svg", "failure_fragment.png", "lootbox_consolation.png",
+               "lootbox_consolation_open.png"}
+    paths = {path for path in paths if Path(path.split("?", 1)[0]).name not in retired}
 # Hashed/gzip and raw variants are selected at startup for the running WebView.
 (release / "preload.json").write_text(json.dumps(sorted(paths), separators=(",", ":")) + "\n", encoding="utf-8")
 versions = {}

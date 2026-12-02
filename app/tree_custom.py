@@ -10,6 +10,7 @@ from app import models
 
 CATALOG = tuple(json.loads(Path(__file__).with_name("tree_catalog.json").read_text(encoding="utf-8")))
 TREE_CODES = {entry["code"] for entry in CATALOG}
+THUMB_ROOT = "/static/releases/winter-2026-r70/media/custom/thumb/"
 TREE_KOVBOX_CODES = {entry["code"] for entry in CATALOG if entry["group"] == "Ковбоксы"}
 LEGACY_SLOTS = ("tree_garland", "tree_toys", "tree_snow", "tree_gifts")
 
@@ -18,15 +19,18 @@ def seed_tree_catalog(db: Session) -> None:
     existing = {item.code: item for item in db.query(models.Item).filter(models.Item.code.in_(TREE_CODES))}
     for entry in CATALOG:
         code = entry["code"]
+        art = f"{THUMB_ROOT}{code}.webp"
         if code not in existing:
             db.add(models.Item(
                 code=code, name=entry["name"], rarity=entry["rarity"], category="Кастом",
-                icon="/static/img/ui/box.svg", can_gift=False, can_activate=False,
+                icon=art, image_url=art, can_gift=False, can_activate=False,
             ))
-        elif code in TREE_KOVBOX_CODES:
+        else:
+            existing[code].icon = existing[code].image_url = art
+        if code in existing and code in TREE_KOVBOX_CODES:
             existing[code].name = entry["name"]
             existing[code].rarity = entry["rarity"]
-        elif code == "tree_bauble_cube" and existing[code].name == "Шар «Белый куб»":
+        elif code in existing and code == "tree_bauble_cube" and existing[code].name == "Шар «Белый куб»":
             existing[code].name = entry["name"]
 
 
