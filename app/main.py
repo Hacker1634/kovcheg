@@ -41,6 +41,7 @@ from app.seed import migrate_icons, migrate_schema, seed
 from app.gift_fragments import replace_legacy_fragments
 from app.sweet_gifts import seed_sweet_gifts
 from app.tree_custom import seed_tree_catalog
+from app.road_home import install_road_home
 from app.winter_economy import seed_winter_catalog
 from app.winter_preview import preview_gate
 
@@ -60,6 +61,7 @@ async def lifespan(app: FastAPI):
         seed_tree_catalog(db)
         seed_sweet_gifts(db)
         replace_legacy_fragments(db)
+        install_road_home(db)
     # Warm up the embeddings model so the first assistant request isn't slow.
     try:
         from app.assistant.embedder import warmup

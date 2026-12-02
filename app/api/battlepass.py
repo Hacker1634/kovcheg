@@ -10,6 +10,8 @@ from app.access import MAINTENANCE_MESSAGE, is_section_closed
 from app.api._helpers import award_xp, ensure_wallet
 from app.auth import current_user, is_admin
 from app.db import begin_game_write, get_db
+from app.winter_economy import snowflake_balance
+from app.road_home import THEME as ROAD_HOME_THEME
 
 router = APIRouter(prefix="/api/battlepass", tags=["battlepass"])
 MAX_REWARD_AMOUNT = 1_000_000
@@ -135,6 +137,10 @@ def claim_reward(
     season = _get_active_season(db)
     if not season:
         raise HTTPException(404, "Нет активного сезона")
+    if body.season_id is None and season.theme == ROAD_HOME_THEME:
+        raise HTTPException(409, "Обновите мини-приложение, чтобы получить награду нового сезона")
+    if body.season_id is not None and body.season_id != season.id:
+        raise HTTPException(409, "Сезон сменился. Откройте пропуск заново")
     _validate_season(season)
     ubp = _get_ubp(db, user.id, season)
     level_index = max(0, min(int(getattr(user, "level", 1) or 1) - 1, season.total_levels - 1))
@@ -223,7 +229,8 @@ def claim_reward(
 
     db.commit()
     db.refresh(user)
-    return {"ok": True, "balance": user.wallet.balance if user.wallet else 0, "xp_to_coins": xp_to_coins}
+    return {"ok": True, "balance": user.wallet.balance if user.wallet else 0,
+            "snowflakes": snowflake_balance(user), "xp_to_coins": xp_to_coins}
 
 
 @router.post("/award-xp")

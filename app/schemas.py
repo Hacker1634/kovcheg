@@ -721,6 +721,7 @@ class BattlePassRewardOut(BaseModel):
 
 class ClaimRewardRequest(BaseModel):
     level: StrictInt = Field(ge=1, le=1_000)
+    season_id: StrictInt | None = Field(default=None, gt=0)
 
 
 class AdminBattlePassSeasonBody(BaseModel):
