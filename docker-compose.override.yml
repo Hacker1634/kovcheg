@@ -1,6 +1,6 @@
 services:
   kovcheg:
-    image: "kovcheg-winter:${KOVCHEG_WINTER_IMAGE:-road-home-r72}"
+    image: "kovcheg-winter:${KOVCHEG_WINTER_IMAGE:-season-polish-r79}"
     environment:
       HF_HUB_OFFLINE: "1"
     volumes:

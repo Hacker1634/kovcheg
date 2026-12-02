@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageDraw, ImageFont
 
-from build_custom_models import Mesh, box, material, plate, tube, lathe, hanging_cap, wrap_point
+from build_custom_models import Mesh, box, color, material, plate, tube, lathe, hanging_cap, wrap_point
 from build_wardrobe import thumbnail
 from render_winter_wheel import Renderer, LANCZOS
 
@@ -31,25 +31,85 @@ CARTONS = {
 def miniature(code, palette):
     face, trim, shade = palette
     m = Mesh()
-    box(m,(0,0,0),(.38,.38,.38),material(face,.34,.29,.12),bevel=.014)
-    for x in (-.18,.18):
-        for y in (-.18,.18):
-            for z in (-.18,.18):
-                box(m,(x,y,z),(.076,.076,.076),material(trim,.60,.25),bevel=.006)
-    colors = ("#fb8755","#6ae5b4","#8abaef","#d88ef3") if code=="legend" else (face,shade,face,shade)
-    for i,c in enumerate(colors):
-        p = i*tau/4
-        xpos,zpos = .189*sin(p),.189*cos(p)
-        emblem=Mesh()
-        box(emblem,(0,0,0),(.191,.18,.011),material(c,.26,.25,.19),bevel=.004)
-        edge=material(trim,.55,.31)
-        tube(emblem,[(-.095,-.08,.011),(-.095,.08,.011),(.095,.08,.011),(.095,-.08,.011),(-.095,-.08,.011)],.006,edge,5)
-        for points in (((-.035,-.054,.015),(-.035,.056,.015)),
-                       ((-.035,0,.015),(.046,.052,.015)),
-                       ((-.023,.004,.015),(.046,-.057,.015))):
-            tube(emblem,list(points),.01,edge,6)
-        m.extend(emblem,(xpos,0,zpos),yaw=p)
-    hanging_cap(m,.213)
+    box(m,(0,0,0),(.38,.38,.38),material(shade,.37,.31,.06),bevel=.021)
+
+    rainbow=("#fc6d57","#ffd065","#65dcb0","#54b6f8","#beaaff","#f267a4")
+    panel_bases={
+        "ice": ("#6bdaf6","#275fd4","#c7f7ff"),
+        "festive": ("#f35762","#8e1638","#fa9f98"),
+    }
+    surfaces=panel_bases.get(code,(face,shade,trim))
+    orientations=(
+        ((0,0,1),(1,0,0),(0,1,0)), ((1,0,0),(0,0,-1),(0,1,0)),
+        ((0,0,-1),(-1,0,0),(0,1,0)), ((-1,0,0),(0,0,1),(0,1,0)),
+        ((0,1,0),(1,0,0),(0,0,-1)), ((0,-1,0),(1,0,0),(0,0,1)),
+    )
+
+    def rgb_mix(a,b,t):
+        return "#"+"".join(f"{round(u+(v-u)*t):02x}" for u,v in zip(color(a),color(b)))
+
+    bezel=material(trim,.53,.26,.09)
+    accent=material("#fff0d6" if code in ("gold","festive","bronze") else "#e2f5ff",.4,.28,.14)
+    for face_index,(normal,right,up) in enumerate(orientations):
+        def place(x,y,z):
+            return tuple(x*right[i]+y*up[i]+z*normal[i] for i in range(3))
+
+        ring=[(-.139,-.159),(.139,-.159),(.159,-.139),(.159,.139),(.139,.159),
+              (-.139,.159),(-.159,.139),(-.159,-.139),(-.139,-.159)]
+        tube(m,[place(x,y,.191) for x,y in ring],.006,bezel,6)
+        start=len(m.vertices)
+        steps=8
+        for j in range(steps+1):
+            t=j/steps
+            for i in range(steps+1):
+                u=i/steps
+                x,y=(u-.5)*.303,(t-.5)*.303
+                inset=max(0,abs(x)+abs(y)-.282)/2
+                x-=inset if x>0 else -inset
+                y-=inset if y>0 else -inset
+                if code=="legend":
+                    tint=rgb_mix(rainbow[face_index],rainbow[(face_index+1)%6],.15+.68*(.62*u+.38*t))
+                    tint=rgb_mix(tint,"#fff2e4",.20*max(0,1-abs(t-.81)*2-abs(u-.20)*1.5))
+                else:
+                    bright=.25+.55*t+.15*(1-u)
+                    tint=rgb_mix(surfaces[1],surfaces[0],bright)
+                    tint=rgb_mix(tint,surfaces[2],.18*(1-abs(u-t)))
+                bulge=.005*(1-(abs(x)/.153)**2)*(1-(abs(y)/.153)**2)
+                m.vertex(place(x,y,.191+bulge),normal,material(tint,.34,.29,.15))
+        for j in range(steps):
+            for i in range(steps):
+                k=start+j*(steps+1)+i
+                m.quad(k,k+1,k+steps+2,k+steps+1)
+
+        if face_index<4:
+            if code=="ice":
+                for i in range(6):
+                    a=i*tau/6
+                    x,y=cos(a),sin(a)
+                    tube(m,[place(0,0,.203),place(x*.103,y*.103,.203)],.005,accent,5)
+                    for sign in (-1,1):
+                        b=a+sign*.99
+                        tube(m,[place(x*.069,y*.069,.203),
+                          place(x*.069+cos(b)*.035,y*.069+sin(b)*.035,.203)],.004,accent,5)
+            else:
+                outline=[(-.074,-.068),(0,-.106),(.074,-.068),(.074,.042),(0,.086),(-.074,.042),(-.074,-.068)]
+                tube(m,[place(x,y,.201) for x,y in outline],.005,accent,5)
+                for points in (((-.029,-.05),(-.029,.045)),
+                               ((-.028,-.005),(.032,.038)),
+                               ((-.015,.002),(.034,-.047))):
+                    tube(m,[place(x,y,.203) for x,y in points],.007,accent,5)
+        elif face_index==4:
+            for a in (0,tau/4):
+                tube(m,[place(.111*cos(a),.111*sin(a),.201),place(-.111*cos(a),-.111*sin(a),.201)],
+                     .006,bezel,6)
+
+    for x in (-.177,.177):
+        for y in (-.177,.177):
+            for z in (-.177,.177):
+                box(m,(x,y,z),(.062,.062,.062),bezel,bevel=.011)
+    hanging_cap(m,.202)
+    loop=material("#f0c876" if code in ("bronze","gold","festive") else "#d2e7fa",.55,.29)
+    tube(m,[(.039*cos(i*tau/24),.296+.040*sin(i*tau/24),0) for i in range(25)],.005,loop,6)
     return m
 
 

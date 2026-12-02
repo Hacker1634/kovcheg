@@ -98,15 +98,14 @@ def dragee(mesh, center, tone, size, angle):
 
 def front_still_life(code):
     mesh=Mesh()
-    if code in ("classic","large"):
+    if code=="classic":
         marshmallow(mesh,(-.29,.155,.14),.195,("#fff1da","#ea668f"),-.36)
         marshmallow(mesh,(.20,.05,.22),.15,("#fff4d2","#ed8bb5"),.77)
         dragee(mesh,(.46,-.07,.21),"#d67cda",.114,.35)
         dragee(mesh,(.14,-.12,.47),"#f9ba56",.105,.67)
         dragee(mesh,(-.39,-.08,.42),"#e75867",.09,1.08)
-        if code=="classic":
-            marshmallow(mesh,(.15,.22,-.20),.22,("#fff4ed","#fa946e"),.6)
-            dragee(mesh,(-.53,-.06,.02),"#73c879",.10,.5)
+        marshmallow(mesh,(.15,.22,-.20),.22,("#fff4ed","#fa946e"),.6)
+        dragee(mesh,(-.53,-.06,.02),"#73c879",.10,.5)
     if code=="chocolate":
         chocolate(mesh,(-.17,.064,.06),1.22,-.32)
         chocolate(mesh,(.13,.185,-.23),1.02,.37)
@@ -125,18 +124,77 @@ def front_still_life(code):
             x=rng.uniform(-.57,.57); z=rng.uniform(-.25,.49)
             c=rng.choice(("#ffe2ac","#ead1a2","#be9356"))
             dragee(mesh,(x,-.04+rng.random()*.04,z),c,.008+rng.random()*.025,x)
-    if code=="large":
-        chocolate(mesh,(.04,.15,-.14),.740,.34)
-        chocolate(mesh,(-.17,.11,.08),.61,-.85)
-        peanut(mesh,(.34,.04,.16),1.02,-.64)
-        peanut(mesh,(.45,.03,-.08),.87,.42)
-        dragee(mesh,(.40,-.016,.375),"#57af70",.092,-.44)
     return mesh
 
 
-def render_prints(studio, folder):
+def large_gift_print():
+    """A stamped snowflake seal on a gold ribbon, with no loose illustrations."""
+    size=640
+    y,x=np.ogrid[:size,:size]
+    xx=(x+.5-size/2)/size
+    yy=(y+.5-size/2)/size
+    angle=np.arctan2(yy,xx)
+    dist=np.hypot(xx,yy)
+    petals=.338+.009*np.cos(12*angle)
+    shade=.48+.30*np.cos(angle+2.35)+.14*np.sin(yy*20)+.056*np.cos(angle*12+.8)
+    shade=np.clip(shade,0,1)
+    image=np.zeros((size,size,4),dtype=np.uint8)
+    for channel,(lo,hi) in enumerate(zip((111,52,21),(255,237,180))):
+        image[:,:,channel]=lo+(hi-lo)*shade
+    image[:,:,3]=255*np.clip((petals-dist)*size+.5,0,1)
+    art=Image.fromarray(image,"RGBA")
+    draw=ImageDraw.Draw(art)
+    cx=cy=size/2
+    for radius,fill,width in ((207,(246,192,113,255),3),(196,(100,35,26,255),5),
+                              (188,(253,208,129,255),3)):
+        draw.ellipse((cx-radius,cy-radius,cx+radius,cy+radius),outline=fill,width=width)
+    draw.ellipse((134,134,506,506),fill=(83,31,42,255))
+    surface=np.asarray(art).copy()
+    center=dist<.289
+    velvet=np.exp(-((xx+.10)**2+(yy+.09)**2)*14)
+    flecks=np.sin(xx*541+yy*363)*np.cos(yy*769-xx*128)*1.5
+    fade=np.clip((.29-dist)*size*.3,0,1)
+    for channel,(lo,hi) in enumerate(zip((82,24,43),(143,55,67))):
+        target=lo+(hi-lo)*velvet+flecks
+        surface[:,:,channel]=np.where(center,surface[:,:,channel]*(1-fade)+target*fade,surface[:,:,channel])
+    art=Image.fromarray(surface,"RGBA")
+    draw=ImageDraw.Draw(art)
+    draw.ellipse((152,152,488,488),outline=(189,115,75,255),width=2)
+
+    def point(a,r):
+        return (cx+r*cos(a),cy+r*sin(a))
+
+    def stroke(points,width):
+        draw.line([(a+2,b+4) for a,b in points],fill=(51,16,30,255),width=width+2,joint="curve")
+        draw.line(points,fill=(207,145,73,255),width=width,joint="curve")
+        draw.line([(a-1,b-1) for a,b in points],fill=(255,231,173,255),width=max(1,width//3),joint="curve")
+
+    for i in range(6):
+        a=tau*i/6-pi/2
+        stroke([point(a,12),point(a,135)],9)
+        for radius,length,width in ((79,35,6),(108,28,5)):
+            bx,by=point(a,radius)
+            for sign in (-1,1):
+                tilt=a+sign*.99
+                stroke([(bx,by),(bx+length*cos(tilt),by+length*sin(tilt))],width)
+        end=point(a,145)
+        draw.polygon([(end[0]+7*cos(a+j*pi/2),end[1]+7*sin(a+j*pi/2)) for j in range(4)],
+                     fill=(255,220,157,255))
+        star=point(a+pi/6,144)
+        sx,sy=star
+        draw.ellipse((sx-2.6,sy-2.6,sx+2.6,sy+2.6),fill=(248,195,120,255))
+    gem=[point(-pi/2+tau*i/6,19) for i in range(6)]
+    draw.polygon(gem,fill=(244,192,112,255))
+    draw.polygon([point(-pi/2+tau*i/6,11) for i in range(6)],fill=(255,234,184,255))
+    return art
+
+
+def render_prints(studio, folder, codes=GIFTS):
     photos = {}
-    for code in GIFTS:
+    for code in codes:
+        if code=="large":
+            photos[code]=large_gift_print()
+            continue
         path=folder/f"print-{code}.webp"
         studio.render(front_still_life(code),path,1600,(-.12,.43,0,1.50))
         art=Image.open(path).convert("RGBA")
@@ -191,7 +249,7 @@ def artwork(code,face,tones,front):
             for u in (349,417):
                 draw.line((u,0,u,N),fill=edge_light,width=2)
     if face=="front":
-        for rx,ry,shade in ((272,202,trim),(253,185,edge_light)):
+        for rx,ry,shade in (() if code=="large" else ((272,202,trim),(253,185,edge_light))):
             draw.arc((384-rx,382-ry,384+rx,382+ry),14,346,fill=shade,width=2)
         alpha=front.getchannel("A")
         shadow=Image.new("RGBA",front.size,mix_color(base,"#20162e",.73))

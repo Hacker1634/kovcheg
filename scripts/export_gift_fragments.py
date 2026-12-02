@@ -96,14 +96,17 @@ def render_poster(studio, mesh, temp, destination, canvas_size, crop_size, scale
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("release", type=Path)
+    parser.add_argument("--gift", choices=GIFTS, action="append", help="Render only the selected gift types")
     args = parser.parse_args()
+    codes = args.gift or GIFTS
     target = args.release/"media"/"sweet-gifts"
     source = (args.release/"games"/"kovbox-view.js").read_text()
     with TemporaryDirectory() as working:
         folder = Path(working)
         studio = Renderer(source,folder)
-        prints = render_prints(studio, folder)
-        for code,spec in GIFTS.items():
+        prints = render_prints(studio, folder, codes)
+        for code in codes:
+            spec = GIFTS[code]
             body = carton(code,spec,prints[code])
             pieces = batches(body,spec[0])
             assert sum(len(piece.indices) for piece in pieces) == len(body.indices)

@@ -6,7 +6,7 @@ from app.api._helpers import ensure_wallet
 from app.winter_economy import SNOWFLAKE_CODE
 
 MOSCOW = timezone(timedelta(hours=3))
-COINS = dict(snow_courier=150, polar_express=250, snow_arena=250, thin_ice=350)
+COINS = dict(snow_courier=325, polar_express=350, snow_arena=400, thin_ice=425)
 NAMES = dict(snow_courier="Чудесник", polar_express="Подарочный экспресс",
              snow_arena="Фрост Пост", thin_ice="Хрустопад")
 SNOW_LIMIT = 25
