@@ -26,7 +26,7 @@ wool=mat("#fff3fa",.84,2)
 pink=mat("#ff9190",.59,3)
 cheek=mat("#ef7a82",.58,3)
 nose=mat("#ff9a99",.54,3)
-hoof=mat("#754347",.68,3)
+hoof=mat("#905963",.70,3)
 cord=mat("#edac4c",.80,2)
 red=mat("#e52530",.68,3)
 
@@ -71,18 +71,45 @@ def loft(mesh,profile,finish,sides=48,power=.67,waves=0,bend=False):
         rings.append(ring)
     surface(mesh,rings,finish,sides)
 
+def foreleg():
+    """A rounded ankle and two separate toes with a visible cloven groove."""
+    paw = Mesh()
+    box(paw, (0, .018, -.086), (.527, .548, .805), pink, bevel=.104)
+    box(paw, (0, -.024, .274), (.496, .445, .243), hoof, bevel=.094)
+    for side in (-1, 1):
+        toe = Mesh()
+        toe_color = mat("#8c5760", .70, 3)
+        box(toe, (0, 0, 0), (.243, .336, .248), toe_color, bevel=.081)
+        transform(paw, toe, np.array((side*.132, -.050, .405)),
+                  yaw=side*.044, roll=side*.036)
+    return paw
+
+
 def pig(mesh):
-    o=Mesh()
-    box(o,(0,-.08,-.06),(1.60,1.30,1.41),pink,bevel=.071)
-    for side in (-1,1):
-        cx=side*.494
-        box(o,(cx,-.035,.651),(.430,.250,.056),cheek,bevel=.016)
-        box(o,(cx,-.037,.684),(.410,.214,.024),mat("#fff3fa",.58),bevel=.008)
-        box(o,(cx+side*.130,-.037,.700),(.151,.214,.020),mat("#271921",.45),bevel=.007)
-        box(o,(side*.813,-.062,.282),(.028,.37,.14),cheek,bevel=.010)
-    box(o,(0,-.506,.795),(.719,.502,.536),nose,bevel=.044)
-    for x in (-.185,.185):
-        box(o,(x,-.537,1.067),(.111,.118,.023),mat("#a44d51",.82),bevel=.009)
+    o = Mesh()
+    box(o, (0, -.08, -.06), (1.60, 1.30, 1.41), pink, bevel=.099)
+    for side in (-1, 1):
+        cx = side*.485
+        box(o, (cx, -.013, .650), (.414, .286, .050), cheek, bevel=.020)
+        box(o, (cx, -.018, .684), (.389, .253, .034), mat("#fff6ef", .56), bevel=.012)
+        eye_x = cx + side*.061 + .020
+        iris = mat("#402635", .42)
+        box(o, (eye_x, -.028, .716), (.240, .243, .048), iris, bevel=.021)
+        ellipsoid(o, (eye_x-.044, .030, .744), (.039, .049, .008),
+                  mat("#fff9f3", .42), sides=16, rows=10)
+        ellipsoid(o, (eye_x+.036, -.062, .743), (.018, .019, .008),
+                  mat("#dfa4a6", .58), sides=12, rows=8)
+        ellipsoid(o, (side*.585, -.245, .653), (.127, .052, .017),
+                  mat("#ef7d87", .77), sides=20, rows=12)
+        box(o, (side*.813, -.079, .252), (.026, .275, .13), cheek, bevel=.020)
+
+    box(o, (0, -.469, .775), (.743, .419, .508), nose, bevel=.077)
+    for x in (-.173, .173):
+        box(o, (x, -.478, 1.033), (.124, .094, .021), mat("#aa565b", .78), bevel=.009)
+
+    smile = [(-.39, -.606, .658), (-.30, -.654, .657),
+             (0, -.695, .658), (.30, -.654, .657), (.39, -.606, .658)]
+    tube(o, smile, .013, mat("#b36a70", .80), 9)
     trim=[(-.074,.379,0,.736,.562),(-.081,.392,0,.849,.680),(-.086,.490,0,.958,.748),
         (-.080,.662,0,.963,.755),(-.070,.786,-.016,.867,.703),(-.062,.806,-.016,.790,.654)]
     loft(o,trim,wool,power=.42,waves=.024)
@@ -95,12 +122,11 @@ def pig(mesh):
     pom=Mesh()
     box(pom,(0,0,0),(.514,.51,.521),wool,bevel=.128)
     transform(o,pom,np.array((1.205,1.287,.073)),.28,-.38,.22)
-    for side in (-1,1):
-        paw=Mesh()
-        box(paw,(0,.010,-.028),(.542,.60,.925),pink,bevel=.077)
-        box(paw,(0,-.025,.388),(.550,.482,.233),hoof,bevel=.052)
-        box(paw,(0,-.036,.509),(.023,.347,.009),mat("#663d43",.77),bevel=.004)
-        transform(o,paw,np.array((side*1.011,-.771 if side<0 else -.520,.875 if side<0 else .307)),side*.184,side*.15,.36)
+    paw = foreleg()
+    for side in (-1, 1):
+        offset = np.array((side*1.005, -.753 if side < 0 else -.543,
+                           .860 if side < 0 else .333))
+        transform(o, paw, offset, side*.14, side*.095, .31)
     transform(mesh,o,pixel(503,193,.44),-.51,-.14,.033)
 
 def sack(mesh):
@@ -135,13 +161,13 @@ def sack(mesh):
     transform(mesh,o,pixel(670,241,-.26),.23,-.27,.1)
 
 def snowdrift(mesh):
-    control=np.array([(12,306,321),(23,290,324),(36,282,309),(49,271,310),(70,258,310),
+    control=np.array([(12,310,322),(23,294,325),(36,282,309),(49,271,310),(70,258,310),
         (91,258,308),(115,273,308),(146,279,307),(174,276,302),(197,271,298),
         (226,276,300),(249,263,301),(284,240,301),(313,245,297),(341,258,292),
         (373,272,290),(402,273,291),(425,274,299),(462,277,300),(498,279,296),
         (539,280,295),(573,279,302),(600,278,305),(624,272,307),(648,265,305),
         (672,267,309),(693,275,309),(709,275,320),(727,276,318),(749,285,320),
-        (766,300,330),(774,318,336),(775,328,328)],dtype="f4")
+        (766,302,325),(774,313,328),(775,325,325)],dtype="f4")
     sections=[]
     for i in range(len(control)-1):
         a,b,c,d=control[[max(0,i-1),i,i+1,min(len(control)-1,i+2)]]
