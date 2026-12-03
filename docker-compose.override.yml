@@ -1,6 +1,6 @@
 services:
   kovcheg:
-    image: "kovcheg-winter:${KOVCHEG_WINTER_IMAGE:-station-polish-r80}"
+    image: "kovcheg-winter:${KOVCHEG_WINTER_IMAGE:-economy-preview-r81}"
     environment:
       HF_HUB_OFFLINE: "1"
     volumes:

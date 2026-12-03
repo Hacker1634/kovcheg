@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 import os
 
@@ -11,12 +11,9 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.players import is_bound_admin
 
-OPENING_AT = datetime(2026, 12, 3, tzinfo=timezone(timedelta(hours=3)))
-
-
 def preview_enabled() -> bool:
     flag = Path(os.environ.get("DATA_DIR", "/app/data")) / "winter-preview-only"
-    return datetime.now(timezone.utc) < OPENING_AT and flag.is_file()
+    return flag.is_file()
 
 
 def is_preview_owner(request: Request) -> bool:
@@ -45,7 +42,6 @@ async def preview_gate(request: Request, call_next):
             {
                 "active": active,
                 "owner": owner,
-                "opens_at": int(OPENING_AT.timestamp() * 1000),
                 "server_now": int(datetime.now(timezone.utc).timestamp() * 1000),
             },
             headers={"Cache-Control": "private, no-store", "Vary": "Cookie, X-Telegram-Init-Data"},
@@ -53,7 +49,7 @@ async def preview_gate(request: Request, call_next):
     if request.url.path.startswith("/api/") and preview_enabled():
         if not await run_in_threadpool(is_preview_owner, request):
             return JSONResponse(
-                {"detail": "Ковчег готовится к зимнему сезону", "code": "winter_preview"},
+                {"detail": "Не справляемся с экономикой! Релиз совсем скоро...", "code": "winter_preview"},
                 status_code=423,
                 headers={"Cache-Control": "no-store"},
             )
