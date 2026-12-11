@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import StrictInt
 from sqlalchemy.orm import Session
 
-from app import casino_math, casino_slots, models, schemas
+from app import beta, casino_math, casino_slots, models, schemas
 from app.casino_math import (
     RTP_PERCENT as CASINO_RTP_PERCENT,
     DICE_EVEN_PAYOUT_PERCENT, DICE_EXACT_PAYOUT_PERCENT, RISKWHEEL_PAYOUTS,
@@ -339,7 +339,7 @@ def casino_wallet_status(
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    return casino_wallet.snapshot(user, db.get(models.CasinoWallet, user.id))
+    return casino_wallet.snapshot(user, casino_wallet.account_for(db, user.id))
 
 
 @router.post("/casino/wallet/transfer")
@@ -359,6 +359,8 @@ def casino_slots_bonus(
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    if beta.enabled():
+        raise HTTPException(403, beta.MESSAGE)
     if not claim:
         raise HTTPException(status_code=400, detail="Нажмите «Забрать», чтобы получить бонус")
     begin_game_write(db)
@@ -374,6 +376,10 @@ def casino_slots_bonus(
 
 
 def _record_casino_funding(db: Session, row: models.CasinoRound, cash_used: int, bonus_used: int = 0):
+    if beta.enabled():
+        outcome = json.loads(row.outcome)
+        outcome["beta_round"] = True
+        row.outcome = json.dumps(outcome)
     db.add(row)
     db.flush()
     db.add(models.CasinoFunding(token=row.token, cash_before=row.balance_before,
@@ -572,7 +578,7 @@ def casino_collect_vault(
     row = _active_vault_round(db, user.id, lock=True, token=None if resume else token)
     if row is None:
         return {"ok": True, "payout": 0,
-                "wallet": casino_wallet.snapshot(user, db.get(models.CasinoWallet, user.id))}
+                "wallet": casino_wallet.snapshot(user, casino_wallet.account_for(db, user.id))}
     return _settle_casino_round(db, user, row, vault_key=vault_key if token == row.token else None)
 
 
@@ -580,6 +586,8 @@ def _settle_casino_round(
     db: Session, user: models.User, row: models.CasinoRound, *,
     multiplier: float | None = None, vault_key: str | None = None,
 ):
+    if bool(json.loads(row.outcome).get("beta_round")) != beta.enabled():
+        raise HTTPException(409, "Раунд относится к другому режиму")
     if vault_key is not None and (row.game != "vault" or vault_key not in VAULT_KEYS):
         raise HTTPException(status_code=400, detail="Недопустимый ключ сейфа")
     payout = row.payout
@@ -604,6 +612,8 @@ def _settle_casino_round(
             else:
                 payout = row.bet * percent // 100
     funding = db.get(models.CasinoFunding, row.token)
+    if beta.enabled() and funding is None:
+        raise HTTPException(409, beta.MESSAGE)
     account = casino_wallet.lock_account(db, user) if funding else None
     row.settled = True
     row.payout = payout
@@ -622,7 +632,7 @@ def _settle_casino_round(
     response = {
         "ok": True,
         "payout": payout,
-        "wallet": casino_wallet.snapshot(user, account or db.get(models.CasinoWallet, user.id)),
+        "wallet": casino_wallet.snapshot(user, account or casino_wallet.account_for(db, user.id)),
     }
     if not account:
         response["balance"] = response["wallet"]["main_balance"]

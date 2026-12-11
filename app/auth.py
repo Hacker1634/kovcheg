@@ -12,7 +12,7 @@ from urllib.parse import parse_qsl
 from fastapi import Cookie, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app import models
+from app import beta, models
 from app.wardrobe import grant_starter_wardrobe
 from app.config import get_settings
 from app.db import get_db
@@ -25,6 +25,8 @@ WEB_SESSION_TTL = timedelta(days=30)
 
 
 def is_admin(user: models.User) -> bool:
+    if beta.enabled() and not beta.admin_entry.get():
+        return False
     # Жёсткая привязка по Telegram ID — главный источник правды для админ-прав.
     if is_bound_admin(user.telegram_id):
         return True
@@ -124,7 +126,8 @@ def upsert_user(db: Session, tg_user: dict[str, Any]) -> models.User | None:
         db.add(user)
         db.flush()
         db.add(models.Wallet(user_id=user.id, balance=0))
-        grant_starter_wardrobe(db, user.id)
+        if not beta.enabled():
+            grant_starter_wardrobe(db, user.id)
         db.flush()
         return user
     return None

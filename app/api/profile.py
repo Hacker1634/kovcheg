@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
-from app import models, schemas
+from app import beta, models, schemas
 from app.wardrobe import retired_character_item
 from app.item_visibility import hidden_inventory_item
 from app.wardrobe_catalog import CHARACTER_SLOTS, WARDROBE_CODES
@@ -55,7 +55,7 @@ def _user_to_out(user: models.User) -> schemas.UserOut:
         xp=user.xp,
         level=user.level,
         is_admin=is_admin(user),
-        can_use_clicker=can_use_clicker(user),
+        can_use_clicker=not beta.enabled() and can_use_clicker(user),
         maintenance_sections=maintenance_sections(user),
     )
 
@@ -276,7 +276,7 @@ def _pending_login_gifts(db: Session, user: models.User) -> list[schemas.LoginGi
 
 @router.get("/me", response_model=schemas.ProfilePayload)
 def me(user: models.User = Depends(current_user), db: Session = Depends(get_db)) -> schemas.ProfilePayload:
-    pending_gifts = _pending_login_gifts(db, user)
+    pending_gifts = [] if beta.enabled() else _pending_login_gifts(db, user)
     owned_items = (
         db.query(models.InventoryItem).filter(models.InventoryItem.user_id == user.id, models.InventoryItem.quantity > 0).all()
     )
@@ -291,7 +291,7 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
     daily_plan = db.query(models.Task).filter(models.Task.is_daily_plan.is_(True), models.Task.is_active.is_(True)).first()
     return schemas.ProfilePayload(
         user=_user_to_out(user),
-        bp_level=_get_bp_level(db, user),
+        bp_level=0 if beta.enabled() else _get_bp_level(db, user),
         gift_fragment_cost=GIFT_FRAGMENT_COST,
         inventory=_inventory_to_out(inventory),
         skin_inventory=_inventory_to_out(skin_inventory),

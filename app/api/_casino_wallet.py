@@ -1,7 +1,7 @@
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app import models, schemas
+from app import beta, models, schemas
 from app.api._helpers import ensure_wallet
 
 FEE_DIVISOR = 40
@@ -9,11 +9,19 @@ BONUS_AMOUNT = 1_000
 LIMIT = 2_000_000_000
 
 
+def account_for(db: Session, user_id: int):
+    model = models.BetaCasinoWallet if beta.enabled() else models.CasinoWallet
+    return db.get(model, user_id)
+
+
 def lock_account(db: Session, user: models.User) -> models.CasinoWallet:
     db.query(models.User.id).filter(models.User.id == user.id).with_for_update().one()
-    account = db.get(models.CasinoWallet, user.id)
+    account = account_for(db, user.id)
     if account is None:
-        account = models.CasinoWallet(user_id=user.id, cash=0, bonus=0, bonus_claimed=False)
+        if beta.enabled():
+            account = models.BetaCasinoWallet(user_id=user.id, cash=beta.CASINO_START)
+        else:
+            account = models.CasinoWallet(user_id=user.id, cash=0, bonus=0, bonus_claimed=False)
         db.add(account)
         db.flush()
     return account
@@ -24,13 +32,15 @@ def transfer_fee(amount: int) -> int:
 
 
 def snapshot(user: models.User, account: models.CasinoWallet | None) -> dict:
-    cash = account.cash if account else 0
+    preview = beta.enabled()
+    cash = account.cash if account else (beta.CASINO_START if preview else 0)
     return {
         "cash": cash,
         "bonus": account.bonus if account else 0,
-        "bonus_claimed": account.bonus_claimed if account else False,
-        "withdrawable": cash,
-        "withdraw_net": cash - transfer_fee(cash),
+        "bonus_claimed": preview or (account.bonus_claimed if account else False),
+        "beta": preview,
+        "withdrawable": 0 if preview else cash,
+        "withdraw_net": 0 if preview else cash - transfer_fee(cash),
         "main_balance": user.wallet.balance if user.wallet else 0,
     }
 
@@ -53,6 +63,8 @@ def credit(account: models.CasinoWallet, amount: int) -> None:
 
 def transfer(db: Session, user: models.User, account: models.CasinoWallet,
              request: schemas.CasinoTransferRequest) -> dict:
+    if beta.enabled():
+        raise HTTPException(403, beta.MESSAGE)
     existing = db.query(models.CasinoTransfer).filter_by(
         user_id=user.id, request_id=request.request_id,
     ).first()

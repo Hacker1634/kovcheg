@@ -19,6 +19,7 @@ from aiogram.types import (
 
 import app.assistant as assistant
 from app import models
+from app import beta
 from app.api._helpers import award_xp, ensure_wallet
 from app.config import get_settings
 from app.db import begin_game_write, session_scope
@@ -187,6 +188,9 @@ def _register_handlers(dp: Dispatcher) -> None:
     async def cmd_approve(message: Message) -> None:
         if not message.from_user or not _is_admin(message.from_user.id):
             return
+        if beta.enabled():
+            await message.answer(beta.MESSAGE)
+            return
         parts = (message.text or "").split()
         if len(parts) < 2 or not parts[1].isdigit():
             await message.answer("Использование: /approve &lt;user_task_id&gt;")
@@ -278,6 +282,9 @@ def _register_handlers(dp: Dispatcher) -> None:
     async def cmd_spawn(message: Message) -> None:
         if not message.from_user or not _is_admin(message.from_user.id):
             return
+        if beta.enabled():
+            await message.answer(beta.MESSAGE)
+            return
         parts = (message.text or "").split()
         if len(parts) < 4:
             await message.answer("Использование: /spawn &lt;tg_id&gt; &lt;item_code&gt; &lt;qty&gt;")
@@ -319,6 +326,9 @@ def _register_handlers(dp: Dispatcher) -> None:
     @dp.message(Command("coins"))
     async def cmd_coins(message: Message) -> None:
         if not message.from_user or not _is_admin(message.from_user.id):
+            return
+        if beta.enabled():
+            await message.answer(beta.MESSAGE)
             return
         parts = (message.text or "").split()
         if len(parts) < 3:

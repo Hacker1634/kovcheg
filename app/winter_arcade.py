@@ -1,7 +1,7 @@
 """Transactional daily rewards for the public winter games."""
 from datetime import datetime, timedelta, timezone
 
-from app import models
+from app import beta, models
 from app.api._helpers import ensure_wallet
 from app.winter_economy import SNOWFLAKE_CODE
 
@@ -28,6 +28,8 @@ def counter(db, uid, game, day):
 
 
 def add_snow(db, row, amount):
+    if beta.enabled():
+        return 0
     amount = min(max(amount, 0), SNOW_LIMIT - row.snowflakes)
     if amount == 0:
         return 0
@@ -49,7 +51,7 @@ def claimed(db, uid, game, day):
 
 
 def award(db, uid, game, day):
-    if claimed(db, uid, game, day):
+    if beta.enabled() or claimed(db, uid, game, day):
         return 0
     amount = COINS[game]
     ensure_wallet(db, db.get(models.User, uid)).balance += amount
@@ -62,7 +64,7 @@ def status(db, uid, day):
     result = {}
     for game, amount in COINS.items():
         row = db.get(models.ArcadeWinterDaily, (uid, game, day))
-        result[game] = dict(coins=amount, claimed=claimed(db, uid, game, day),
+        result[game] = dict(coins=0 if beta.enabled() else amount, claimed=claimed(db, uid, game, day),
                             snowflakes=row.snowflakes if row else 0,
                             active_seconds=row.active_ticks // 20 if row else 0)
-    return dict(day=day, snow_limit=SNOW_LIMIT, games=result)
+    return dict(day=day, snow_limit=0 if beta.enabled() else SNOW_LIMIT, games=result)

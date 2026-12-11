@@ -2,7 +2,7 @@
 import math
 import random
 
-from app import models
+from app import beta, models
 from app.db import SessionLocal, begin_game_write
 from app.polar_express import can_walk
 from app.snow_arena import LIMIT, box_hit, clear_line
@@ -43,7 +43,7 @@ class MatchRewards:
         return entry["drops"] if entry else []
 
     def advance(self, game, members):
-        if game.phase not in ("playing", "finished"):
+        if beta.enabled() or game.phase not in ("playing", "finished"):
             return
         day = today()
         for uid, member in members.items():

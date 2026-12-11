@@ -828,6 +828,18 @@ class CasinoWallet(Base):
     bonus_claimed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
+class BetaCasinoWallet(Base):
+    __tablename__ = "beta_casino_wallets"
+    __table_args__ = (
+        CheckConstraint("cash >= 0 AND bonus = 0", name="ck_beta_casino_wallet"),
+    )
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    cash: Mapped[int] = mapped_column(Integer, nullable=False)
+    bonus: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    bonus_claimed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
 class CasinoTransfer(Base):
     __tablename__ = "casino_transfers"
     __table_args__ = (UniqueConstraint("user_id", "request_id", name="uq_casino_transfer_request"),)

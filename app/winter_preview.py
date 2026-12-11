@@ -6,6 +6,7 @@ from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
+from app import beta
 from app.auth import WEB_SESSION_COOKIE, validate_init_data, web_session_user
 from app.config import get_settings
 from app.db import SessionLocal
@@ -35,6 +36,34 @@ def is_preview_owner(request: Request) -> bool:
 
 
 async def preview_gate(request: Request, call_next):
+    path = request.url.path.rstrip("/")
+    if beta.enabled():
+        admin = False
+        if path == "/winter-opening" or request.headers.get("X-Kovcheg-Entry") == "admin":
+            admin = await run_in_threadpool(is_preview_owner, request)
+        if path == "/winter-opening" and request.method == "GET":
+            return JSONResponse({"active": False, "beta": True, "owner": admin},
+                headers={"Cache-Control": "private, no-store", "Vary": "Cookie, X-Telegram-Init-Data"})
+        if path.startswith("/api/"):
+            authorized = admin and request.headers.get("X-Kovcheg-Entry") == "admin"
+            in_admin = path.startswith("/api/admin/")
+            if in_admin and not authorized:
+                return JSONResponse({"detail": "Требуется вход администратора"}, status_code=403)
+            if request.method not in ("GET", "HEAD", "OPTIONS") and not (
+                request.method == "POST" and beta.gameplay_write(path)
+                or in_admin and authorized and beta.admin_config_write(path)
+            ):
+                return JSONResponse({"detail": beta.MESSAGE, "code": "beta_disabled"}, status_code=403,
+                                    headers={"Cache-Control": "no-store"})
+            if path == "/api/arcade/clicker/state":
+                return JSONResponse({"detail": beta.MESSAGE, "code": "beta_disabled"}, status_code=403)
+            token = beta.admin_entry.set(authorized)
+            try:
+                return await call_next(request)
+            finally:
+                beta.admin_entry.reset(token)
+        return await call_next(request)
+
     if request.method == "GET" and request.url.path == "/winter-opening":
         active = preview_enabled()
         owner = active and await run_in_threadpool(is_preview_owner, request)
