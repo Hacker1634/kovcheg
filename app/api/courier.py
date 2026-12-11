@@ -11,7 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models, courier_runner as runner, winter_arcade as winter
-from app.auth import current_user
+from app.auth import current_user, require_admin
 from app.db import begin_game_write, get_db
 from app.api._helpers import ensure_wallet, require_open_section
 from app.courier_engine import ENGINE_VERSION, TICKS, STEP_MS, replay
@@ -19,7 +19,7 @@ from app.courier_engine_v1 import replay as replay_v1
 REPLAY_ENGINES = {1: replay_v1, ENGINE_VERSION: replay}
 
 router = APIRouter(prefix="/api/arcade/courier", tags=["courier"],
-                   dependencies=[Depends(require_open_section("arcade"))])
+                   dependencies=[Depends(require_admin), Depends(require_open_section("arcade"))])
 GAME = "snow_courier"
 
 
