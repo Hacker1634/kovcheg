@@ -5,6 +5,8 @@ from contextvars import ContextVar
 
 MESSAGE = "Бета-версия. Это действие пока недоступно."
 CASINO_START = 10_000
+PREVIEW_BOXES = ("lootbox_winter-ice", "lootbox_winter-seasonal")
+PREVIEW_TREE_DECOR = frozenset({"tree_box_bronze", "tree_star_north", "tree_bauble_k"})
 admin_entry = ContextVar("beta_admin_entry", default=False)
 
 _GAME_WRITE = re.compile(
@@ -27,7 +29,8 @@ def enabled():
 
 def gameplay_write(path):
     return (
-        path == "/api/chat/send" or path in _CASINO_WRITE
+        path in {"/api/chat/send", "/api/profile/tree/decorations"}
+        or path in _CASINO_WRITE
         or _GAME_WRITE.fullmatch(path) is not None
         or _FRIEND_WRITE.fullmatch(path) is not None
     )

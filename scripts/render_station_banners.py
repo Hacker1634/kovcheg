@@ -120,6 +120,48 @@ def box_pile(scene,root,rnd):
         extent=max(abs(v[0][i]) for v in mesh.vertices for i in (0,1,2))
         local(scene,mesh,p,size/extent,yaw,tilt)
 
+def winter_kovboxes(scene, root, rng):
+    snow_floor(scene, rng, 30, 30)
+    for i in range(34):
+        fir(scene,rng.uniform(-12,12),rng.uniform(-13,-4.5),-.11,rng.uniform(1.3,4.0))
+    for x,z,size in ((-3.1,-.28,2.7),(3.1,-.61,2.9),(-2.44,-2.36,2.38),(2.49,-2.5,2.54)):
+        fir(scene,x,z,-.08,size)
+        for tier in range(3):
+            y=(.42+tier*.24)*size
+            radius=(.39-tier*.074)*size
+            path=[(x+sin(i*tau/48)*radius,y+.047*cos(i*tau/16),z+cos(i*tau/48)*radius) for i in range(49)]
+            tube(scene,path,.012,INK,7)
+            for i,(px,py,pz) in enumerate(path[::4]):
+                color=("#ffb67b","#ff738e","#96efff","#d7ffd2","#cfb1ff")[(i+tier)%5]
+                ellipsoid(scene,(px,py,pz),(.034,.044,.034),material(color,.12,.19,.95),12,8)
+    for x,z,w,h,d in ((0,.0,2.8,.26,1.31),(-2.7,.76,.54,.11,.41),(2.68,.54,.50,.10,.46)):
+        ellipsoid(scene,(x,-.12,z),(w,h,d),FROST,40,20)
+    for x,z in ((-2.85,.78),(2.84,.57)):
+        box(scene,(x,.23,z),(.11,.46,.11),INK,bevel=.024)
+        box(scene,(x,.48,z),(.24,.26,.23),material("#ffe9c9",.08,.27,.87),bevel=.026)
+        box(scene,(x,.63,z),(.29,.067,.29),INK,bevel=.022)
+    for name,p,size,yaw,tilt in (
+        ("ice",(-1.07,.91,.16),.92,-.34,.045),
+        ("festive",(1.06,.96,-.14),.96,.29,-.042),
+    ):
+        model=load_box(root/"kovboxes"/f"{name}.bin")
+        extent=max(abs(v[0][i]) for v in model.vertices for i in (0,1,2))
+        local(scene,model,p,size/extent,yaw,tilt)
+
+
+def tree_preview(scene, root):
+    import json
+    from tempfile import TemporaryDirectory
+    directory=json.loads((root/"custom"/"models.json").read_text())
+    content=(root/"custom"/"models.bin").read_bytes()
+    with TemporaryDirectory() as tmp:
+        path=Path(tmp)/"part.bin"
+        for code in ("tree", "tree_stand"):
+            offset,length=directory[code]
+            path.write_bytes(content[offset:offset+length])
+            local(scene,load_box(path),(0,0,0))
+
+
 def conductor_train():
     train=Mesh()
     scarlet=material("#bd2c41",.28,.30)
@@ -332,6 +374,8 @@ FRAGMENT=FRAGMENT.replace(" ink=vec4(clamp(rgb,0.,1.),1.);", """
  ink=vec4(clamp(rgb,0.,1.),1.);
 """)
 VIEWS={
+    "winter-kovboxes":((.035,.23,1),(0,1.04,0),3.7,(165,203,235),(95,135,182)),
+    "tree-preview":((-.36,.19,1),(0,0,0),2.68,(0,0,0),(0,0,0)),
     "kovboxes":((.12,.25,1), (0,.91,0), 3.59, (27,39,73), (10,15,37)),
     "games":((.14,.51,1),(0,.37,0),3.97,(36,69,106),(15,36,70)),
     "casino":((.13,.53,1),(0,.61,0),3.45,(72,34,72),(23,11,45)),
@@ -376,6 +420,10 @@ def render(mesh,target,kind,width,height):
     vao.render()
     result=Image.frombytes("RGBA",size,frame.read(components=4,alignment=1)).transpose(getattr(Image,"Transpose",Image).FLIP_TOP_BOTTOM)
     result=result.resize((width,height),getattr(Image,"Resampling",Image).LANCZOS)
+    if kind=="tree-preview":
+        result.save(target,"WEBP",quality=92,method=6)
+        ctx.release()
+        return
     ys,xs=np.ogrid[:height,:width]
     glow=np.exp(-(((xs-width*.52)/(width*.56))**2+((ys-height*.39)/(height*.48))**2))
     t=np.clip(glow*.81+(1-ys/height)*.09,0,1)
@@ -409,9 +457,14 @@ def main():
         rng=Random(7629+len(name))
         mesh=Mesh()
         if name=="kovboxes": box_pile(mesh,root,rng)
+        elif name=="winter-kovboxes": winter_kovboxes(mesh,root,rng)
+        elif name=="tree-preview": tree_preview(mesh,root)
         elif name=="games": winter_games(mesh,rng)
         elif name=="casino": casino(mesh,rng)
         else: kovzone(mesh,rng)
+        if name=="tree-preview":
+            render(mesh,root/"custom"/"tree-preview.webp",name,640,640)
+            continue
         wide=name=="kovzone"
         render(mesh,root/("arcade" if wide else "home")/f"{name}.webp",
                name,1440,720 if wide else 810)

@@ -276,7 +276,8 @@ def _pending_login_gifts(db: Session, user: models.User) -> list[schemas.LoginGi
 
 @router.get("/me", response_model=schemas.ProfilePayload)
 def me(user: models.User = Depends(current_user), db: Session = Depends(get_db)) -> schemas.ProfilePayload:
-    pending_gifts = [] if beta.enabled() else _pending_login_gifts(db, user)
+    preview = beta.enabled()
+    pending_gifts = [] if preview else _pending_login_gifts(db, user)
     owned_items = (
         db.query(models.InventoryItem).filter(models.InventoryItem.user_id == user.id, models.InventoryItem.quantity > 0).all()
     )
@@ -285,6 +286,17 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
         if not row.item.skin_slot and row.item.code not in (*RETIRED_FRAGMENT_ITEMS, *RETIRED_GIFT_PRIZES)
     ]
     skin_inventory = [row for row in owned_items if row.item.skin_slot]
+    visible_inventory = _inventory_to_out(inventory)
+    if preview:
+        preview_items = db.query(models.Item).filter(models.Item.code.in_(beta.PREVIEW_BOXES)).order_by(models.Item.id)
+        visible_inventory = [
+            schemas.InventoryItemOut(id=item.id, item=_item_to_out(item), quantity=1) for item in preview_items
+        ]
+    decorations = tree_catalog(db)
+    equipped = saved_tree_codes(db, user.id)
+    if preview:
+        decorations = [entry for entry in decorations if entry["code"] in beta.PREVIEW_TREE_DECOR]
+        equipped.intersection_update(beta.PREVIEW_TREE_DECOR)
     user_tasks = (
         db.query(models.UserTask).filter(models.UserTask.user_id == user.id, models.UserTask.status == "in_progress").all()
     )
@@ -293,13 +305,13 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
         user=_user_to_out(user),
         bp_level=0 if beta.enabled() else _get_bp_level(db, user),
         gift_fragment_cost=GIFT_FRAGMENT_COST,
-        inventory=_inventory_to_out(inventory),
-        skin_inventory=_inventory_to_out(skin_inventory),
+        inventory=visible_inventory,
+        skin_inventory=[] if preview else _inventory_to_out(skin_inventory),
         skin_catalog=[_item_to_out(item) for item in db.query(models.Item).filter(
             models.Item.code.in_(WARDROBE_CODES)
-        ).order_by(models.Item.id)],
-        tree_loadout=schemas.TreeLoadoutOut(equipped=sorted(saved_tree_codes(db, user.id))),
-        tree_catalog=tree_catalog(db),
+        ).order_by(models.Item.id)] if not preview else [],
+        tree_loadout=schemas.TreeLoadoutOut(equipped=sorted(equipped)),
+        tree_catalog=decorations,
         user_tasks=[_user_task_to_out(ut) for ut in user_tasks],
         daily_plan=(
             schemas.TaskOut(
@@ -320,7 +332,7 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
             else None
         ),
         login_gifts=pending_gifts,
-        skin_loadout=_loadout_to_out(
+        skin_loadout=schemas.SkinLoadoutOut() if preview else _loadout_to_out(
             db,
             db.query(models.UserSkinLoadout)
             .filter(models.UserSkinLoadout.user_id == user.id)
@@ -335,12 +347,16 @@ def set_tree_decoration(
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> schemas.TreeLoadoutOut:
+    if beta.enabled() and payload.code not in beta.PREVIEW_TREE_DECOR:
+        raise HTTPException(403, beta.MESSAGE)
     begin_game_write(db)
     if payload.code not in TREE_CODES or not db.query(models.Item.id).filter_by(code=payload.code).first():
         raise HTTPException(404, "Украшение не найдено")
     if db.get_bind().dialect.name != "sqlite":
         db.query(models.User.id).filter_by(id=user.id).with_for_update().one()
     equipped = saved_tree_codes(db, user.id)
+    if beta.enabled():
+        equipped.intersection_update(beta.PREVIEW_TREE_DECOR)
     if payload.equipped:
         if payload.code in TREE_KOVBOX_CODES:
             equipped.difference_update(TREE_KOVBOX_CODES)
