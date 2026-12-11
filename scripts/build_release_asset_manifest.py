@@ -42,8 +42,23 @@ if (release / "pages" / "gift-opening.js").is_file():
     retired = {"box_fragment.svg", "failure_fragment.png", "lootbox_consolation.png",
                "lootbox_consolation_open.png"}
     paths = {path for path in paths if Path(path.split("?", 1)[0]).name not in retired}
-# Hashed/gzip and raw variants are selected at startup for the running WebView.
-(release / "preload.json").write_text(json.dumps(sorted(paths), separators=(",", ":")) + "\n", encoding="utf-8")
+# Keep fingerprints for lazy-loaded games as well as assets used on entry.
+preload = paths
+if "--defer-arcade" in sys.argv[3:]:
+    game_media = re.compile(r"(?:^|/)media/(?:arcade|arena|casino|courier|kovzone)/")
+    game_modules = re.compile(r"^games/(?:arcade-reward-feedback|arena-|casino|courier-|ice-|kovzone[-.]|polar-express|runner-|snow-arena|snow-courier|thin-ice|train-)")
+    game_css = {"casino.css", "casino-fx.css", "courier.css", "snow-arena.css", "thin-ice.css", "polar-express.css", "kovzone.css"}
+    game_images = {"media/home/games.webp", "media/home/casino.webp", "media/arcade.png"}
+    shared = {"games/kovzone-renderer/three.module.min.js", "games/kovzone-renderer/three.core.min.js", "games/game-audio.js"}
+    def initial_asset(path: str) -> bool:
+        bare = path.split("?", 1)[0].removeprefix(release_url)
+        if bare in shared:
+            return True
+        return not (game_media.search(bare) or game_modules.match(bare)
+                    or bare.rsplit("/", 1)[-1] in game_css or bare in game_images
+                    or bare == "pages/arcade.js")
+    preload = {path for path in paths if initial_asset(path)}
+(release / "preload.json").write_text(json.dumps(sorted(preload), separators=(",", ":")) + "\n", encoding="utf-8")
 versions = {}
 hashes = {}
 raw_models = {url.removesuffix(".gz") for url in paths if url.endswith(".bin.gz")}
