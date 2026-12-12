@@ -9,12 +9,24 @@ from app.sweet_gifts import GIFTS
 from app.wardrobe_catalog import PREVIEW_WARDROBE
 
 
+DEMO_ITEMS = {
+    **dict.fromkeys((*beta.PREVIEW_BOXES, *beta.PREVIEW_PACKS), 1),
+    **{f"sweet_gift_{variant}": 1 for variant in GIFTS},
+    **dict.fromkeys(GIFT_FRAGMENT_CODES, GIFT_FRAGMENT_COST),
+}
+
+
 def seed_beta_token(db: Session) -> None:
-    if beta.deployed() and db.query(models.Item).filter_by(code=beta.TOKEN_CODE).first() is None:
-        db.add(models.Item(
+    if not beta.deployed():
+        return
+    token = db.query(models.Item).filter_by(code=beta.TOKEN_CODE).one_or_none()
+    if token is None:
+        token = models.Item(
             code=beta.TOKEN_CODE, name="Жетон беты", rarity="Редкий", category="Коллекция",
-            icon=beta.TOKEN_ICON, image_url=beta.TOKEN_ICON, can_activate=False, can_gift=False,
-        ))
+            can_activate=False, can_gift=False,
+        )
+        db.add(token)
+    token.icon = token.image_url = beta.TOKEN_ICON
 
 
 def lock_progress(db: Session, user_id: int) -> models.BetaProgress:
@@ -23,26 +35,30 @@ def lock_progress(db: Session, user_id: int) -> models.BetaProgress:
         db.query(models.User.id).filter_by(id=user_id).with_for_update().one()
     state = db.get(models.BetaProgress, user_id)
     if state is None:
-        quantities = dict.fromkeys((*beta.PREVIEW_BOXES, *PREVIEW_WARDROBE), 1)
-        quantities.update({f"sweet_gift_{variant}": 1 for variant in GIFTS})
-        quantities.update(dict.fromkeys(GIFT_FRAGMENT_CODES, GIFT_FRAGMENT_COST))
-        state = models.BetaProgress(user_id=user_id, quantities=quantities, skin={}, tree=[])
+        state = models.BetaProgress(
+            user_id=user_id, quantities=dict.fromkeys(PREVIEW_WARDROBE, 1), skin={}, tree=[],
+        )
         db.add(state)
         db.flush()
-    elif "lootbox_legendary" in state.quantities:
-        quantities = dict(state.quantities)
-        quantity = quantities.pop("lootbox_legendary")
-        quantities.setdefault("lootbox_seasonal", quantity)
-        state.quantities = quantities
     return state
 
 
 def read_progress(db: Session, user_id: int) -> models.BetaProgress:
     state = db.get(models.BetaProgress, user_id)
-    if state is None or "lootbox_legendary" in state.quantities:
+    if state is None:
         state = lock_progress(db, user_id)
         db.commit()
     return state
+
+
+def visible_quantities(state: models.BetaProgress) -> dict[str, int]:
+    # Earlier beta releases consumed these samples. Always project their
+    # current infinite supply, preserving the player's earned token balance.
+    quantities = {code: state.quantities.get(code, 1) for code in PREVIEW_WARDROBE}
+    token_count = state.quantities.get(beta.TOKEN_CODE, 0)
+    if token_count > 0:
+        quantities[beta.TOKEN_CODE] = token_count
+    return {**DEMO_ITEMS, **quantities}
 
 
 def receipt(db: Session, user_id: int, action: str, request_id: str, item_id: int):

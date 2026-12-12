@@ -198,18 +198,30 @@ def valid_beta_cookie(value: str | None) -> bool:
     return bool(value and re.fullmatch(r"[A-Za-z0-9_-]{43}", value))
 
 
-def beta_guest(db: Session, telegram_id: int) -> models.User:
+def beta_guest(db: Session, telegram_id: int, identity: dict[str, Any] | None = None) -> models.User:
+    profile = identity or {}
+    fields = {
+        "first_name": profile.get("first_name") or profile.get("username") or "Игрок",
+        "last_name": profile.get("last_name"),
+        "username": profile.get("username"),
+        "photo_url": profile.get("photo_url"),
+        "role": "Гражданин",
+    }
     user = db.query(models.User).filter_by(telegram_id=telegram_id).one_or_none()
-    if user is not None:
+    if user is not None and all(getattr(user, key) == value for key, value in fields.items()):
         return user
+
     begin_game_write(db)
     user = db.query(models.User).filter_by(telegram_id=telegram_id).one_or_none()
     if user is None:
-        user = models.User(telegram_id=telegram_id, first_name="Гость", role="Гость беты")
+        user = models.User(telegram_id=telegram_id, **fields)
         db.add(user)
         db.flush()
         db.add(models.Wallet(user_id=user.id, balance=0))
-        db.commit()
+    else:
+        for key, value in fields.items():
+            setattr(user, key, value)
+    db.commit()
     return user
 
 
@@ -238,7 +250,7 @@ def current_user(
         tg_user = parsed["user"]
         user = upsert_user(db, tg_user)
         if user is None and beta.enabled():
-            user = beta_guest(db, -int(tg_user["id"]))
+            user = beta_guest(db, -int(tg_user["id"]), tg_user)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

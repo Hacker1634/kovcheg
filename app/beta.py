@@ -7,11 +7,12 @@ MESSAGE = "Бета-версия. Это действие пока недост�
 CASINO_START = 10_000
 GUEST_COOKIE = "kovcheg_beta"
 TOKEN_CODE = "beta_token"
-TOKEN_ICON = "/static/img/items/beta-token.webp"
+TOKEN_ICON = "/static/releases/winter-2026-r89/media/kovboxes/beta-token-still.webp"
 PREVIEW_BOXES = (
     "lootbox_winter-seasonal", "lootbox_winter-ice", "lootbox_seasonal",
     "lootbox_epic", "lootbox_rare", "lootbox_common",
 )
+PREVIEW_PACKS = ("sweet_prize_skittles", "sweet_prize_milky_way", "sweet_prize_zerfer_marshmallow_duo")
 PREVIEW_TREE_DECOR = (
     "tree_bauble_cube", "tree_star_north", "tree_garland_aurora",
     "tree_lights_gold", "tree_gifts_festive", "tree_snow_soft",

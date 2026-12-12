@@ -1,6 +1,6 @@
 services:
   kovcheg:
-    image: "kovcheg-winter:beta-r88-legendary"
+    image: "kovcheg-winter:beta-r89"
     environment:
       HF_HUB_OFFLINE: "1"
       KOVCHEG_BETA: "1"

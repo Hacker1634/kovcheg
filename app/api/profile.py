@@ -281,10 +281,11 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
     pending_gifts = [] if preview else _pending_login_gifts(db, user)
     if preview:
         state = beta_inventory.read_progress(db, user.id)
+        quantities = beta_inventory.visible_quantities(state)
         beta_items = [
-            schemas.InventoryItemOut(id=item.id, item=_item_to_out(item), quantity=state.quantities[item.code])
-            for item in db.query(models.Item).filter(models.Item.code.in_(state.quantities)).order_by(models.Item.id)
-            if state.quantities[item.code] > 0
+            schemas.InventoryItemOut(id=item.id, item=_item_to_out(item), quantity=quantities[item.code])
+            for item in db.query(models.Item).filter(models.Item.code.in_(quantities)).order_by(models.Item.id)
+            if quantities[item.code] > 0
         ]
         visible_inventory = [row for row in beta_items if not row.item.skin_slot]
         visible_skins = [row for row in beta_items if row.item.skin_slot]
@@ -1598,9 +1599,6 @@ def _open_beta_box(
     item = db.get(models.Item, body.item_id)
     if item is None or item.code not in beta.PREVIEW_BOXES:
         raise HTTPException(404, "Ковбокс не найден")
-    quantity = state.quantities.get(item.code, 0)
-    if quantity < 1:
-        raise HTTPException(409, "У вас нет этого ковбокса")
     pool = _lootbox_pool_for_item(db, item)
     token = db.query(models.Item).filter_by(code=beta.TOKEN_CODE).one_or_none()
     if pool is None or token is None:
@@ -1622,7 +1620,7 @@ def _open_beta_box(
         balance=user.wallet.balance if user.wallet else 0, xp=user.xp,
     )
     state.quantities = {
-        **state.quantities, item.code: quantity - 1, token.code: state.quantities.get(token.code, 0) + 1,
+        **state.quantities, token.code: state.quantities.get(token.code, 0) + 1,
     }
     receipt = models.BetaReceipt(
         user_id=user.id, action="open", request_id=body.request_id,
@@ -1762,7 +1760,7 @@ def assemble_sweet_gift(
 def _assemble_beta_gift(
     body: schemas.OpenLootboxRequest, user: models.User, db: Session,
 ) -> schemas.SweetGiftAssemblyOut:
-    state = beta_inventory.lock_progress(db, user.id)
+    beta_inventory.lock_progress(db, user.id)
     receipt = beta_inventory.receipt(db, user.id, "assemble", body.request_id, body.item_id)
     if receipt is not None:
         return schemas.SweetGiftAssemblyOut.model_validate({**receipt.outcome, "replayed": True})
@@ -1773,14 +1771,7 @@ def _assemble_beta_gift(
     gift = db.query(models.Item).filter_by(code=f"sweet_gift_{variant}").one_or_none()
     if gift is None:
         raise HTTPException(503, "Подарок временно недоступен")
-    quantity = state.quantities.get(fragment.code, 0)
-    if quantity < GIFT_FRAGMENT_COST:
-        raise HTTPException(400, f"Нужно {GIFT_FRAGMENT_COST} фрагментов одного вида")
-    remaining = quantity - GIFT_FRAGMENT_COST
-    state.quantities = {
-        **state.quantities, fragment.code: remaining, gift.code: state.quantities.get(gift.code, 0) + 1,
-    }
-    result = schemas.SweetGiftAssemblyOut(item=_item_to_out(gift), remaining_fragments=remaining)
+    result = schemas.SweetGiftAssemblyOut(item=_item_to_out(gift), remaining_fragments=GIFT_FRAGMENT_COST)
     db.add(models.BetaReceipt(
         user_id=user.id, action="assemble", request_id=body.request_id,
         item_id=fragment.id, outcome=result.model_dump(mode="json"),
