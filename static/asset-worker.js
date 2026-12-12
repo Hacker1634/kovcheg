@@ -15,9 +15,17 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 function assetDirectory(name) {
   if (!(versionNumber(name) >= 44)) return Promise.resolve(null);
   if (!directories.has(name)) {
-    const pending = fetch("/static/releases/" + name + "/asset-versions.json", { cache: "force-cache" })
-      .then((response) => response.ok ? response.json() : null)
-      .catch(() => null);
+    const pending = (async () => {
+      const url = "/static/releases/" + name + "/asset-versions.json";
+      const cache = await caches.open(prefix + name);
+      const stored = await cache.match(url);
+      if (stored) return stored.json();
+      const response = await fetch(url, {cache:"force-cache"});
+      if (!response.ok) return null;
+      const directory = await response.clone().json();
+      await cache.put(url, response).catch(() => {});
+      return directory;
+    })().catch(() => null);
     directories.set(name, pending);
     pending.then((files) => { if (!files) directories.delete(name); });
   }
@@ -90,6 +98,13 @@ function deduplicate(key, load) {
 
 async function loadResource(request, allowNetwork = true) {
   const url = new URL(request.url);
+  if (url.pathname.endsWith("/asset-versions.json")) {
+    const name = url.pathname.match(versionedPath)?.[1];
+    if (name && await assetDirectory(name)) {
+      const cached = await caches.match(url.pathname, {cacheName:prefix + name});
+      if (cached) return cached;
+    }
+  }
   const asset = await fingerprint(url);
   if (asset) {
     const cache = await caches.open(contentCache);
@@ -133,8 +148,13 @@ async function loadResource(request, allowNetwork = true) {
 async function partial(request) {
   const match = request.headers.get("Range").match(/^bytes=(\d+)-(\d*)$/);
   if (!match) return fetch(request);
-  const saved = await loadResource(new Request(request.url, { credentials: request.credentials }), false);
-  if (!saved) return fetch(request);
+  // Fill the complete versioned track once, including when playback starts
+  // before background preloading. Concurrent full/range requests share it.
+  const fullRequest = new Request(request.url, { credentials: request.credentials });
+  const bundledAudio = versionedPath.test(new URL(request.url).pathname) &&
+    /\.(mp3|wav|m4a|ogg)$/i.test(new URL(request.url).pathname);
+  const saved = await loadResource(fullRequest, bundledAudio);
+  if (!saved || saved.status !== 200) return fetch(request);
   const bytes = await saved.arrayBuffer();
   const start = Number(match[1]);
   const end = match[2] ? Math.min(Number(match[2]), bytes.byteLength - 1) : bytes.byteLength - 1;
