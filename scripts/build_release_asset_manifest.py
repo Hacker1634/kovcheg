@@ -58,6 +58,12 @@ if "--defer-arcade" in sys.argv[3:]:
                     or bare.rsplit("/", 1)[-1] in game_css or bare in game_images
                     or bare == "pages/arcade.js")
     preload = {path for path in paths if initial_asset(path)}
+if (release / "games" / "item-art.js").is_file():
+    replaced_posters = re.compile(
+        r"(?:^|/)media/sweet-gifts/(?:fragment-)?(?:classic|chocolate|snacks|large)\.webp$"
+        r"|(?:^|/)(?:beta-token|beta-token-still)\.webp$"
+    )
+    preload = {path for path in preload if not replaced_posters.search(path.split("?", 1)[0])}
 (release / "preload.json").write_text(json.dumps(sorted(preload), separators=(",", ":")) + "\n", encoding="utf-8")
 versions = {}
 hashes = {}
