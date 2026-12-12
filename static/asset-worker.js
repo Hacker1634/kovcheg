@@ -1,47 +1,51 @@
 const release = new URL(self.location.href).searchParams.get("release");
-const releaseNumber = Number(release?.match(/^winter-2026-r(\d+)$/)?.[1]);
-const releaseRoot = "/static/releases/" + release + "/";
+const versionedPath = /^\/static\/releases\/(winter-2026-r\d+)\/(.+)$/;
+const versionNumber = (name) => Number(name?.match(/^winter-2026-r(\d+)$/)?.[1]);
 const prefix = "kovcheg-static-assets:";
 const cacheName = prefix + release;
 const contentCache = "kovcheg-content-assets:v1";
 const staticFile = /\.(?:js|css|json|svg|webp|png|jpe?g|gif|avif|bin|gz|m4a|mp3|wav|ogg|woff2?)$/i;
 const pending = new Map();
-let directory;
+const directories = new Map();
 let older;
 
 self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
-function assetDirectory() {
-  if (!(releaseNumber >= 44)) return Promise.resolve(null);
-  if (!directory) {
-    directory = fetch(releaseRoot + "asset-versions.json", { cache: "force-cache" })
+function assetDirectory(name) {
+  if (!(versionNumber(name) >= 44)) return Promise.resolve(null);
+  if (!directories.has(name)) {
+    const pending = fetch("/static/releases/" + name + "/asset-versions.json", { cache: "force-cache" })
       .then((response) => response.ok ? response.json() : null)
       .catch(() => null);
-    directory.then((files) => { if (!files) directory = undefined; });
+    directories.set(name, pending);
+    pending.then((files) => { if (!files) directories.delete(name); });
   }
-  return directory;
+  return directories.get(name);
 }
 
 function olderCaches() {
   if (!older) {
     older = caches.keys().then((keys) => keys
-      .filter((key) => key.startsWith(prefix + "winter-2026-r") && key !== cacheName)
-      .sort((a, b) => Number(b.split("-r").pop()) - Number(a.split("-r").pop()))
-      .slice(0, 2)
+      .filter((key) => key.startsWith(prefix + "winter-2026-r"))
+      .sort((a, b) => versionNumber(b.slice(prefix.length)) - versionNumber(a.slice(prefix.length)))
+      .slice(0, 3)
       .map((name) => ({ name, release: name.slice(prefix.length) })));
   }
   return older;
 }
 
 async function fingerprint(url) {
-  const files = await assetDirectory();
+  const match = url.pathname.match(versionedPath);
+  const name = match?.[1] || release;
+  const part = match?.[2] || url.pathname;
+  const files = await assetDirectory(name);
   if (!files) return null;
-  const part = url.pathname.startsWith(releaseRoot) ? url.pathname.slice(releaseRoot.length) : url.pathname;
   const hash = files[part + url.search] || files[part];
   if (!hash) return null;
   const extension = part.slice(part.lastIndexOf("."));
-  return { key: self.location.origin + "/__kov_asset__/" + hash + extension, hash, part };
+  return { key: self.location.origin + "/__kov_asset__/" + hash + extension,
+    hash, part, release: name, immutable: Boolean(match) };
 }
 
 // Cache the bytes without the old response URL. Relative imports and CSS
@@ -61,7 +65,9 @@ async function matchesHash(response, expected) {
 }
 
 async function findLegacy(request, asset) {
-  for (const previous of await olderCaches()) {
+  const sameRelease = { name: prefix + asset.release, release: asset.release };
+  const previousCaches = (await olderCaches()).filter((entry) => entry.release !== asset.release).slice(0, 2);
+  for (const previous of [sameRelease, ...previousCaches]) {
     const url = new URL(request.url);
     if (!asset.part.startsWith("/")) {
       url.pathname = "/static/releases/" + previous.release + "/" + asset.part;
@@ -90,7 +96,7 @@ async function loadResource(request, allowNetwork = true) {
     const saved = await cache.match(asset.key);
     if (saved) return saved;
 
-    const immutable = url.pathname.startsWith(releaseRoot);
+    const immutable = asset.immutable;
     const requestKey = immutable ? asset.key : url.href;
     return deduplicate(requestKey + (allowNetwork ? "" : ":cached"), async () => {
       const old = await findLegacy(request, asset);
@@ -140,6 +146,24 @@ async function partial(request) {
     "Accept-Ranges": "bytes",
   } });
 }
+
+self.addEventListener("message", (event) => {
+  const port = event.ports[0];
+  const urls = event.data?.urls;
+  if (event.data?.type !== "kovcheg-cache-check" || !port || !Array.isArray(urls) || urls.length > 2000) return;
+  event.waitUntil((async () => {
+    const cache = await caches.open(contentCache);
+    const saved = new Set((await cache.keys()).map((entry) => entry.url));
+    const hits = await Promise.all(urls.map(async (value) => {
+      if (typeof value !== "string") return null;
+      const url = new URL(value, self.location.origin);
+      if (url.origin !== self.location.origin || !url.pathname.startsWith("/static/")) return null;
+      const asset = await fingerprint(url);
+      return asset && saved.has(asset.key) ? url.href : null;
+    }));
+    port.postMessage(hits.filter(Boolean));
+  })().catch(() => port.postMessage([])));
+});
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;

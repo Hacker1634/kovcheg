@@ -48,15 +48,14 @@ if "--defer-arcade" in sys.argv[3:]:
     game_media = re.compile(r"(?:^|/)media/(?:arcade|arena|casino|courier|kovzone)/")
     game_modules = re.compile(r"^games/(?:arcade-reward-feedback|arena-|casino|courier-|ice-|kovzone[-.]|polar-express|runner-|snow-arena|snow-courier|thin-ice|train-)")
     game_css = {"casino.css", "casino-fx.css", "courier.css", "snow-arena.css", "thin-ice.css", "polar-express.css", "kovzone.css"}
-    game_images = {"media/home/games.webp", "media/home/casino.webp", "media/arcade.png"}
+    game_covers = re.compile(r"(?:^|/)media/arcade/[^/]+\.webp$")
     shared = {"games/kovzone-renderer/three.module.min.js", "games/kovzone-renderer/three.core.min.js", "games/game-audio.js"}
     def initial_asset(path: str) -> bool:
         bare = path.split("?", 1)[0].removeprefix(release_url)
-        if bare in shared:
+        if bare in shared or game_covers.search(bare):
             return True
         return not (game_media.search(bare) or game_modules.match(bare)
-                    or bare.rsplit("/", 1)[-1] in game_css or bare in game_images
-                    or bare == "pages/arcade.js")
+                    or bare.rsplit("/", 1)[-1] in game_css)
     preload = {path for path in paths if initial_asset(path)}
 if (release / "games" / "item-art.js").is_file():
     replaced_posters = re.compile(
