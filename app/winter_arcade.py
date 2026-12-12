@@ -27,8 +27,8 @@ def counter(db, uid, game, day):
     return row
 
 
-def add_snow(db, row, amount):
-    if beta.enabled():
+def add_snow(db, row, amount, *, full_game=False):
+    if not full_game and beta.enabled():
         return 0
     amount = min(max(amount, 0), SNOW_LIMIT - row.snowflakes)
     if amount == 0:
@@ -50,8 +50,8 @@ def claimed(db, uid, game, day):
         user_id=uid, game=game, win_date=day).first() is not None
 
 
-def award(db, uid, game, day):
-    if beta.enabled() or claimed(db, uid, game, day):
+def award(db, uid, game, day, *, full_game=False):
+    if (not full_game and beta.enabled()) or claimed(db, uid, game, day):
         return 0
     amount = COINS[game]
     ensure_wallet(db, db.get(models.User, uid)).balance += amount

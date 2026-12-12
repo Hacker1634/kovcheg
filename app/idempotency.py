@@ -12,7 +12,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.concurrency import run_in_threadpool
 
-from app import models
+from app import beta, models
 from app.auth import WEB_SESSION_COOKIE, validate_init_data, web_session_user
 from app.config import get_settings
 from app.db import SessionLocal
@@ -240,11 +240,12 @@ async def protect_game_mutation(request: Request, call_next):
         )
     auth_scope = (
         request.headers.get("X-Telegram-Init-Data")
-        or request.cookies.get("kovcheg_session")
-        or "anonymous"
+        or request.cookies.get(WEB_SESSION_COOKIE)
     )
+    if beta.enabled():
+        auth_scope = f"beta:{auth_scope or request.cookies.get(beta.GUEST_COOKIE) or 'anonymous'}"
     storage_key = hashlib.sha256(
-        f"{request.method}\n{request.url.path}\n{auth_scope}\n{key}".encode("utf-8")
+        f"{request.method}\n{request.url.path}\n{auth_scope or 'anonymous'}\n{key}".encode("utf-8")
     ).hexdigest()
 
     duplicate = await run_in_threadpool(_reserve_receipt, storage_key, request.method, request.url.path)

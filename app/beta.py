@@ -1,12 +1,21 @@
-"""Gameplay preview. Economy writes stay closed for the whole deployment."""
+"""Restrictions and starter contents for the public gameplay preview."""
 import os
 import re
 from contextvars import ContextVar
 
 MESSAGE = "Бета-версия. Это действие пока недоступно."
 CASINO_START = 10_000
-PREVIEW_BOXES = ("lootbox_winter-ice", "lootbox_winter-seasonal")
-PREVIEW_TREE_DECOR = frozenset({"tree_box_bronze", "tree_star_north", "tree_bauble_k"})
+GUEST_COOKIE = "kovcheg_beta"
+TOKEN_CODE = "beta_token"
+TOKEN_ICON = "/static/img/items/beta-token.webp"
+PREVIEW_BOXES = (
+    "lootbox_winter-seasonal", "lootbox_winter-ice", "lootbox_legendary",
+    "lootbox_epic", "lootbox_rare", "lootbox_common",
+)
+PREVIEW_TREE_DECOR = (
+    "tree_bauble_cube", "tree_star_north", "tree_garland_aurora",
+    "tree_lights_gold", "tree_gifts_festive", "tree_snow_soft",
+)
 admin_entry = ContextVar("beta_admin_entry", default=False)
 
 _GAME_WRITE = re.compile(
@@ -16,29 +25,27 @@ _GAME_WRITE = re.compile(
 _FRIEND_WRITE = re.compile(
     r"/api/game/(?:invite|accept|decline|session/create|session/[0-9]+/(?:move|checkers-move|pong|rematch))"
 )
-_CASINO_WRITE = frozenset({
+_ALLOWED_POSTS = frozenset({
+    "/api/chat/send", "/api/profile/tree/decorations",
+    "/api/profile/skins/equip", "/api/profile/skins/unequip",
+    "/api/profile/inventory/open-lootbox", "/api/profile/inventory/assemble-sweet-gift",
     "/api/arcade/casino/slots/spin", "/api/arcade/casino/start",
     "/api/arcade/roulette/spin", "/api/arcade/casino/settle",
     "/api/arcade/casino/vault/collect",
 })
 
 
-def enabled():
+def deployed():
     return os.environ.get("KOVCHEG_BETA") == "1"
+
+
+def enabled():
+    return deployed() and not admin_entry.get()
 
 
 def gameplay_write(path):
     return (
-        path in {"/api/chat/send", "/api/profile/tree/decorations"}
-        or path in _CASINO_WRITE
+        path in _ALLOWED_POSTS
         or _GAME_WRITE.fullmatch(path) is not None
         or _FRIEND_WRITE.fullmatch(path) is not None
-    )
-
-
-def admin_config_write(path):
-    return not (
-        re.fullmatch(r"/api/admin/users/[0-9]+/(?:balance|inventory(?:/[0-9]+)?|login-gifts)", path)
-        or re.fullmatch(r"/api/admin/tasks/user/[0-9]+/approve", path)
-        or re.fullmatch(r"/api/admin/shop/item-claim-requests/[0-9]+/fulfill", path)
     )

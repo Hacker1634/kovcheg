@@ -43,8 +43,8 @@ def seed_gift_fragments(db: Session) -> dict[str, models.Item]:
         db.add(models.ItemCategory(name=category, sort_order=10))
     existing = {item.code: item for item in db.query(models.Item).filter(models.Item.code.in_(GIFT_FRAGMENT_CODES))}
     for code, variant in GIFT_FRAGMENT_CODES.items():
+        art = f"{FRAGMENT_ART}fragment-{variant}.webp"
         if code not in existing:
-            art = f"{FRAGMENT_ART}fragment-{variant}.webp"
             existing[code] = models.Item(
                 code=code, name=FRAGMENT_NAMES[variant], category=category,
                 image_url=art, icon=art, rarity={"large":"Эпический","chocolate":"Редкий",
@@ -52,6 +52,8 @@ def seed_gift_fragments(db: Session) -> dict[str, models.Item]:
                 can_gift=True, can_activate=False,
             )
             db.add(existing[code])
+        else:
+            existing[code].icon = existing[code].image_url = art
     db.flush()
     return existing
 

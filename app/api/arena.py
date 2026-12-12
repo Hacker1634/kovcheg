@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field
-from app import models
+from app import beta, models
 from app.auth import current_user
 from app.api._helpers import require_open_section
 from app.snow_arena import Actor, Battle, COVERS, MODES, PADS, WEAPONS, DT
@@ -37,6 +37,7 @@ class Member:
     ws:WebSocket|None=None
     queue:asyncio.Queue=field(default_factory=lambda:asyncio.Queue(maxsize=1))
     seq:int=-1
+    full_game:bool=False
 @dataclass
 class Room:
     code:str
@@ -154,14 +155,16 @@ class ArenaHub:
         if not room:raise HTTPException(404,"Сначала создайте комнату или войдите по коду")
         # One current unused ticket per player; no credentials in URLs/access logs.
         self.tickets={t:v for t,v in self.tickets.items() if v[2]>time.monotonic() and v[0]!=uid}
-        token=secrets.token_urlsafe(32);self.tickets[token]=(uid,room.code,time.monotonic()+45)
+        token=secrets.token_urlsafe(32);self.tickets[token]=(uid,room.code,time.monotonic()+45,not beta.enabled())
         return token
     def consume_ticket(self,token):
         ticket=self.tickets.pop(token,None)
         if not ticket or ticket[2]<time.monotonic():return None
-        uid,code,_=ticket;room=self.rooms.get(code)
+        uid,code,_,full_game=ticket;room=self.rooms.get(code)
         if not room or uid not in room.members:return None
-        return room,room.members[uid]
+        member=room.members[uid]
+        member.full_game=full_game
+        return room,member
     def data(self,room,uid,game_state=None):
         members=[dict(id=m.id,name=m.name,team=m.team,connected=m.connected,owner=m.uid==room.owner) for m in room.members.values()]
         member=room.members.get(uid)

@@ -54,4 +54,10 @@ COLLECTION = (
 )
 
 WARDROBE_CODES = tuple(item.code for item in COLLECTION)
+PREVIEW_WARDROBE = tuple(
+    item.code
+    for slot in CHARACTER_SLOTS
+    for rarity in (COMMON, RARE)
+    for item in [item for item in COLLECTION if item.slot == slot and item.rarity == rarity][:2]
+)
 STARTER_CODES = tuple(item.code for item in COLLECTION if item.starter)

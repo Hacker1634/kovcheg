@@ -828,6 +828,27 @@ class CasinoWallet(Base):
     bonus_claimed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
+class BetaProgress(Base):
+    __tablename__ = "beta_progress"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    quantities: Mapped[dict[str, int]] = mapped_column(JSON, nullable=False)
+    skin: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    tree: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+
+
+class BetaReceipt(Base):
+    __tablename__ = "beta_receipts"
+    __table_args__ = (UniqueConstraint("user_id", "action", "request_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    action: Mapped[str] = mapped_column(String(20), nullable=False)
+    request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), nullable=False)
+    outcome: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
 class BetaCasinoWallet(Base):
     __tablename__ = "beta_casino_wallets"
     __table_args__ = (

@@ -113,7 +113,7 @@ def _wheel_prize_out(p: models.WheelPrize) -> schemas.WheelPrizeOut:
 @router.get("/meta", response_model=schemas.AdminMeta)
 def meta(db: Session = Depends(get_db)) -> schemas.AdminMeta:
     items = db.query(models.Item).order_by(models.Item.name).all()
-    users = db.query(models.User).order_by(models.User.first_name).all()
+    users = db.query(models.User).filter(models.User.telegram_id > 0).order_by(models.User.first_name).all()
     return schemas.AdminMeta(
         items=[_item_out(i) for i in items],
         users=[_admin_user_out(u) for u in users],
@@ -124,7 +124,7 @@ def meta(db: Session = Depends(get_db)) -> schemas.AdminMeta:
 
 @router.get("/users", response_model=list[schemas.AdminUserOut])
 def list_users(db: Session = Depends(get_db)) -> list[schemas.AdminUserOut]:
-    rows = db.query(models.User).order_by(models.User.first_name).all()
+    rows = db.query(models.User).filter(models.User.telegram_id > 0).order_by(models.User.first_name).all()
     return [_admin_user_out(u) for u in rows]
 
 

@@ -40,6 +40,7 @@ from app.idempotency import protect_game_mutation
 from app.seed import migrate_icons, migrate_schema, seed
 from app.gift_fragments import replace_legacy_fragments
 from app.sweet_gifts import seed_sweet_gifts
+from app.beta_inventory import seed_beta_token
 from app.tree_custom import seed_tree_catalog
 from app.road_home import install_road_home
 from app.winter_economy import seed_winter_catalog
@@ -60,6 +61,7 @@ async def lifespan(app: FastAPI):
         seed_winter_catalog(db)
         seed_tree_catalog(db)
         seed_sweet_gifts(db)
+        seed_beta_token(db)
         replace_legacy_fragments(db)
         install_road_home(db)
     # Warm up the embeddings model so the first assistant request isn't slow.

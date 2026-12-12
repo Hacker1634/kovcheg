@@ -43,12 +43,12 @@ class MatchRewards:
         return entry["drops"] if entry else []
 
     def advance(self, game, members):
-        if beta.enabled() or game.phase not in ("playing", "finished"):
+        if game.phase not in ("playing", "finished"):
             return
         day = today()
         for uid, member in members.items():
             actor = game.actors.get(member.id)
-            if actor is None or actor.bot:
+            if actor is None or actor.bot or (beta.deployed() and not member.full_game):
                 continue
             entry = self.players.get(uid)
             if not entry or day != entry["day"]:
@@ -73,7 +73,7 @@ class MatchRewards:
                 with SessionLocal() as db:
                     begin_game_write(db)
                     daily = counter(db, uid, self.key, day)
-                    amount = add_snow(db, daily, 1)
+                    amount = add_snow(db, daily, 1, full_game=member.full_game)
                     total = daily.snowflakes
                     db.commit()
                 entry["snowflakes"] = total
@@ -110,7 +110,7 @@ class MatchRewards:
         if won:
             with SessionLocal() as db:
                 begin_game_write(db)
-                amount = award(db, uid, self.key, entry["day"])
+                amount = award(db, uid, self.key, entry["day"], full_game=member.full_game)
                 db.commit()
             if amount:
                 game.emit("daily_reward", actor=actor.id, amount=amount)

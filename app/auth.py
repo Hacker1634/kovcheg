@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from datetime import timedelta
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 from app import beta, models
 from app.wardrobe import grant_starter_wardrobe
 from app.config import get_settings
-from app.db import get_db
+from app.db import begin_game_write, get_db
 from app.players import binding_for, is_bound_admin
 
 
@@ -25,7 +26,7 @@ WEB_SESSION_TTL = timedelta(days=30)
 
 
 def is_admin(user: models.User) -> bool:
-    if beta.enabled() and not beta.admin_entry.get():
+    if beta.enabled():
         return False
     # Жёсткая привязка по Telegram ID — главный источник правды для админ-прав.
     if is_bound_admin(user.telegram_id):
@@ -193,14 +194,38 @@ def revoke_web_session(db: Session, session_token: str | None) -> None:
     db.commit()
 
 
+def valid_beta_cookie(value: str | None) -> bool:
+    return bool(value and re.fullmatch(r"[A-Za-z0-9_-]{43}", value))
+
+
+def beta_guest(db: Session, telegram_id: int) -> models.User:
+    user = db.query(models.User).filter_by(telegram_id=telegram_id).one_or_none()
+    if user is not None:
+        return user
+    begin_game_write(db)
+    user = db.query(models.User).filter_by(telegram_id=telegram_id).one_or_none()
+    if user is None:
+        user = models.User(telegram_id=telegram_id, first_name="Гость", role="Гость беты")
+        db.add(user)
+        db.flush()
+        db.add(models.Wallet(user_id=user.id, balance=0))
+        db.commit()
+    return user
+
+
 def current_user(
     x_telegram_init_data: str | None = Header(default=None, alias="X-Telegram-Init-Data"),
     web_session_token: str | None = Cookie(default=None, alias=WEB_SESSION_COOKIE),
     db: Session = Depends(get_db),
+    beta_session: str | None = Cookie(default=None, alias=beta.GUEST_COOKIE),
 ) -> models.User:
     settings = get_settings()
     if not x_telegram_init_data:
         user = web_session_user(db, web_session_token)
+        if user is None and beta.enabled() and isinstance(beta_session, str) and valid_beta_cookie(beta_session):
+            digest = hashlib.sha256(beta_session.encode()).digest()
+            guest_id = -(1 << 62) - (int.from_bytes(digest[:8], "big") >> 2)
+            user = beta_guest(db, guest_id)
         if user is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Войдите через Telegram")
     elif settings.skip_init_data_check and x_telegram_init_data == "DEV":
@@ -212,6 +237,8 @@ def current_user(
         parsed = validate_init_data(x_telegram_init_data, settings.telegram_bot_token)
         tg_user = parsed["user"]
         user = upsert_user(db, tg_user)
+        if user is None and beta.enabled():
+            user = beta_guest(db, -int(tg_user["id"]))
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

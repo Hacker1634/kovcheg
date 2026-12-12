@@ -30,7 +30,7 @@ def seed_tree_catalog(db: Session) -> None:
         if code in existing and code in TREE_KOVBOX_CODES:
             existing[code].name = entry["name"]
             existing[code].rarity = entry["rarity"]
-        elif code in existing and code == "tree_bauble_cube" and existing[code].name == "Шар «Белый куб»":
+        elif code in existing and code == "tree_bauble_cube" and existing[code].name in {"Шар «Белый куб»", "Шар «Ковчег»"}:
             existing[code].name = entry["name"]
 
 

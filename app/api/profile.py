@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
-from app import beta, models, schemas
+from app import beta, beta_inventory, models, schemas
 from app.wardrobe import retired_character_item
 from app.item_visibility import hidden_inventory_item
 from app.wardrobe_catalog import CHARACTER_SLOTS, WARDROBE_CODES
@@ -71,6 +71,7 @@ def list_players(
     rows = (
         db.query(models.User)
         .filter(models.User.id != user.id)
+        .filter(models.User.telegram_id > 0)
         .order_by(models.User.first_name)
         .all()
     )
@@ -278,25 +279,28 @@ def _pending_login_gifts(db: Session, user: models.User) -> list[schemas.LoginGi
 def me(user: models.User = Depends(current_user), db: Session = Depends(get_db)) -> schemas.ProfilePayload:
     preview = beta.enabled()
     pending_gifts = [] if preview else _pending_login_gifts(db, user)
-    owned_items = (
-        db.query(models.InventoryItem).filter(models.InventoryItem.user_id == user.id, models.InventoryItem.quantity > 0).all()
-    )
-    inventory = [
-        row for row in owned_items
-        if not row.item.skin_slot and row.item.code not in (*RETIRED_FRAGMENT_ITEMS, *RETIRED_GIFT_PRIZES)
-    ]
-    skin_inventory = [row for row in owned_items if row.item.skin_slot]
-    visible_inventory = _inventory_to_out(inventory)
     if preview:
-        preview_items = db.query(models.Item).filter(models.Item.code.in_(beta.PREVIEW_BOXES)).order_by(models.Item.id)
-        visible_inventory = [
-            schemas.InventoryItemOut(id=item.id, item=_item_to_out(item), quantity=1) for item in preview_items
+        state = beta_inventory.read_progress(db, user.id)
+        beta_items = [
+            schemas.InventoryItemOut(id=item.id, item=_item_to_out(item), quantity=state.quantities[item.code])
+            for item in db.query(models.Item).filter(models.Item.code.in_(state.quantities)).order_by(models.Item.id)
+            if state.quantities[item.code] > 0
         ]
-    decorations = tree_catalog(db)
-    equipped = saved_tree_codes(db, user.id)
-    if preview:
-        decorations = [entry for entry in decorations if entry["code"] in beta.PREVIEW_TREE_DECOR]
-        equipped.intersection_update(beta.PREVIEW_TREE_DECOR)
+        visible_inventory = [row for row in beta_items if not row.item.skin_slot]
+        visible_skins = [row for row in beta_items if row.item.skin_slot]
+        skins = schemas.SkinLoadoutOut(**state.skin)
+        catalog = {entry["code"]: entry for entry in tree_catalog(db)}
+        decorations = [catalog[code] for code in beta.PREVIEW_TREE_DECOR if code in catalog]
+        equipped = set(state.tree)
+    else:
+        owned_items = db.query(models.InventoryItem).filter(
+            models.InventoryItem.user_id == user.id, models.InventoryItem.quantity > 0,
+        ).all()
+        visible_inventory = _inventory_to_out([row for row in owned_items if not row.item.skin_slot])
+        visible_skins = _inventory_to_out([row for row in owned_items if row.item.skin_slot])
+        skins = _loadout_to_out(db, db.query(models.UserSkinLoadout).filter_by(user_id=user.id).one_or_none())
+        decorations = tree_catalog(db)
+        equipped = saved_tree_codes(db, user.id)
     user_tasks = (
         db.query(models.UserTask).filter(models.UserTask.user_id == user.id, models.UserTask.status == "in_progress").all()
     )
@@ -306,10 +310,10 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
         bp_level=0 if beta.enabled() else _get_bp_level(db, user),
         gift_fragment_cost=GIFT_FRAGMENT_COST,
         inventory=visible_inventory,
-        skin_inventory=[] if preview else _inventory_to_out(skin_inventory),
+        skin_inventory=visible_skins,
         skin_catalog=[_item_to_out(item) for item in db.query(models.Item).filter(
             models.Item.code.in_(WARDROBE_CODES)
-        ).order_by(models.Item.id)] if not preview else [],
+        ).order_by(models.Item.id)] if not preview else [row.item for row in visible_skins],
         tree_loadout=schemas.TreeLoadoutOut(equipped=sorted(equipped)),
         tree_catalog=decorations,
         user_tasks=[_user_task_to_out(ut) for ut in user_tasks],
@@ -332,12 +336,7 @@ def me(user: models.User = Depends(current_user), db: Session = Depends(get_db))
             else None
         ),
         login_gifts=pending_gifts,
-        skin_loadout=schemas.SkinLoadoutOut() if preview else _loadout_to_out(
-            db,
-            db.query(models.UserSkinLoadout)
-            .filter(models.UserSkinLoadout.user_id == user.id)
-            .one_or_none(),
-        ),
+        skin_loadout=skins,
     )
 
 
@@ -347,16 +346,25 @@ def set_tree_decoration(
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> schemas.TreeLoadoutOut:
-    if beta.enabled() and payload.code not in beta.PREVIEW_TREE_DECOR:
-        raise HTTPException(403, beta.MESSAGE)
+    if beta.enabled():
+        if payload.code not in beta.PREVIEW_TREE_DECOR:
+            raise HTTPException(403, beta.MESSAGE)
+        state = beta_inventory.lock_progress(db, user.id)
+        equipped = set(state.tree)
+        if payload.equipped:
+            equipped.add(payload.code)
+        else:
+            equipped.discard(payload.code)
+        arranged = sorted(equipped)
+        state.tree = arranged
+        db.commit()
+        return schemas.TreeLoadoutOut(equipped=arranged)
     begin_game_write(db)
     if payload.code not in TREE_CODES or not db.query(models.Item.id).filter_by(code=payload.code).first():
         raise HTTPException(404, "Украшение не найдено")
     if db.get_bind().dialect.name != "sqlite":
         db.query(models.User.id).filter_by(id=user.id).with_for_update().one()
     equipped = saved_tree_codes(db, user.id)
-    if beta.enabled():
-        equipped.intersection_update(beta.PREVIEW_TREE_DECOR)
     if payload.equipped:
         if payload.code in TREE_KOVBOX_CODES:
             equipped.difference_update(TREE_KOVBOX_CODES)
@@ -379,6 +387,8 @@ def get_skins(
     db: Session = Depends(get_db),
 ) -> schemas.SkinLoadoutOut:
     """Только комплект — для карточки персонажа на Главной, без всего инвентаря."""
+    if beta.enabled():
+        return schemas.SkinLoadoutOut(**beta_inventory.read_progress(db, user.id).skin)
     return _loadout_to_out(
         db,
         db.query(models.UserSkinLoadout)
@@ -394,6 +404,14 @@ def equip_skin(
     db: Session = Depends(get_db),
 ):
     """Надеть скин. В отличие от активации предмет НЕ расходуется."""
+    if beta.enabled():
+        state = beta_inventory.lock_progress(db, user.id)
+        item = db.get(models.Item, payload.item_id)
+        if item is None or item.skin_slot != payload.slot or not state.quantities.get(item.code):
+            raise HTTPException(400, "Этого скина нет в инвентаре")
+        state.skin = {**state.skin, payload.slot: item.code}
+        db.commit()
+        return me(user=user, db=db)
     begin_game_write(db)
     inv = db.query(models.InventoryItem).filter(
         models.InventoryItem.user_id == user.id,
@@ -421,6 +439,11 @@ def unequip_skin(
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    if beta.enabled():
+        state = beta_inventory.lock_progress(db, user.id)
+        state.skin = {slot: code for slot, code in state.skin.items() if slot != payload.slot}
+        db.commit()
+        return me(user=user, db=db)
     begin_game_write(db)
     loadout = _get_or_create_loadout(db, user.id)
     setattr(loadout, f"{payload.slot}_item_id", None)
@@ -1378,7 +1401,11 @@ def _opening_result(
             item=_item_to_out(reward.item) if reward.item else None,
             reveal_order=reward.reveal_order,
             presentation_kind=presentation_kind,
-            icon=reward.icon_snapshot or _reward_icon(reward.reward_kind, reward.item),
+            icon=(
+                _reward_icon(reward.reward_kind, reward.item)
+                if presentation_kind == "fragment"
+                else reward.icon_snapshot or _reward_icon(reward.reward_kind, reward.item)
+            ),
             rarity=reward.rarity_snapshot or (reward.item.rarity if reward.item else "Обычный"),
         ))
     pool = opening.pool
@@ -1454,6 +1481,11 @@ def open_lootbox_for_user(
     db: Session,
 ) -> schemas.LootboxOpenResult:
     """Consume and reward one box in a serialized, idempotent transaction."""
+    item = db.get(models.Item, body.item_id)
+    if item is not None and item.lootbox_pool_code in GIFT_CODES:
+        raise HTTPException(403, "Сладкие подарки пока закрыты")
+    if beta.enabled():
+        return _open_beta_box(body, user, db)
     begin_game_write(db)
     if db.get_bind().dialect.name != "sqlite":
         # One user row serializes inventory, wallet, XP and daily-limit writes
@@ -1554,6 +1586,55 @@ def open_lootbox_for_user(
     return _opening_result(opening, user, replayed=False)
 
 
+def _open_beta_box(
+    body: schemas.OpenLootboxRequest, user: models.User, db: Session,
+) -> schemas.LootboxOpenResult:
+    state = beta_inventory.lock_progress(db, user.id)
+    receipt = beta_inventory.receipt(db, user.id, "open", body.request_id, body.item_id)
+    if receipt is not None:
+        return schemas.LootboxOpenResult.model_validate({
+            **receipt.outcome, "opening_id": receipt.id, "replayed": True,
+        })
+    item = db.get(models.Item, body.item_id)
+    if item is None or item.code not in beta.PREVIEW_BOXES:
+        raise HTTPException(404, "Ковбокс не найден")
+    quantity = state.quantities.get(item.code, 0)
+    if quantity < 1:
+        raise HTTPException(409, "У вас нет этого ковбокса")
+    pool = _lootbox_pool_for_item(db, item)
+    token = db.query(models.Item).filter_by(code=beta.TOKEN_CODE).one_or_none()
+    if pool is None or token is None:
+        raise HTTPException(503, "Ковбокс временно недоступен")
+
+    starting_stars, star_sequence = _roll_lootbox_stars(pool)
+    reward_item = _item_to_out(token)
+    result = schemas.LootboxOpenResult(
+        opening_id=0, request_id=body.request_id, starting_stars=starting_stars,
+        star_sequence=star_sequence,
+        pool=schemas.LootboxPresentationOut(
+            code=pool.code, name=pool.name, rarity=pool.rarity,
+            image_url=pool.image_url, open_image_url=pool.open_image_url or pool.image_url,
+        ),
+        rewards=[schemas.LootboxRewardOut(
+            kind="item", amount=1, label=token.name, item=reward_item, icon=token.icon, rarity=token.rarity,
+        )],
+        item=reward_item, quantity=1,
+        balance=user.wallet.balance if user.wallet else 0, xp=user.xp,
+    )
+    state.quantities = {
+        **state.quantities, item.code: quantity - 1, token.code: state.quantities.get(token.code, 0) + 1,
+    }
+    receipt = models.BetaReceipt(
+        user_id=user.id, action="open", request_id=body.request_id,
+        item_id=item.id, outcome=result.model_dump(mode="json"),
+    )
+    db.add(receipt)
+    db.flush()
+    result.opening_id = receipt.id
+    db.commit()
+    return result
+
+
 @router.post("/inventory/open-lootbox", response_model=schemas.LootboxOpenResult)
 def open_inventory_lootbox(
     body: schemas.OpenLootboxRequest,
@@ -1631,6 +1712,8 @@ def assemble_sweet_gift(
     user: models.User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> schemas.SweetGiftAssemblyOut:
+    if beta.enabled():
+        return _assemble_beta_gift(body, user, db)
     begin_game_write(db)
     if db.get_bind().dialect.name != "sqlite":
         db.query(models.User).filter_by(id=user.id).with_for_update().one()
@@ -1672,5 +1755,35 @@ def assemble_sweet_gift(
         gift_item_id=gift.id, remaining_fragments=remaining,
     ))
     result = schemas.SweetGiftAssemblyOut(item=_item_to_out(gift), remaining_fragments=remaining)
+    db.commit()
+    return result
+
+
+def _assemble_beta_gift(
+    body: schemas.OpenLootboxRequest, user: models.User, db: Session,
+) -> schemas.SweetGiftAssemblyOut:
+    state = beta_inventory.lock_progress(db, user.id)
+    receipt = beta_inventory.receipt(db, user.id, "assemble", body.request_id, body.item_id)
+    if receipt is not None:
+        return schemas.SweetGiftAssemblyOut.model_validate({**receipt.outcome, "replayed": True})
+    fragment = db.get(models.Item, body.item_id)
+    variant = GIFT_FRAGMENT_CODES.get(fragment.code) if fragment is not None else None
+    if variant is None:
+        raise HTTPException(404, "Фрагмент подарка не найден")
+    gift = db.query(models.Item).filter_by(code=f"sweet_gift_{variant}").one_or_none()
+    if gift is None:
+        raise HTTPException(503, "Подарок временно недоступен")
+    quantity = state.quantities.get(fragment.code, 0)
+    if quantity < GIFT_FRAGMENT_COST:
+        raise HTTPException(400, f"Нужно {GIFT_FRAGMENT_COST} фрагментов одного вида")
+    remaining = quantity - GIFT_FRAGMENT_COST
+    state.quantities = {
+        **state.quantities, fragment.code: remaining, gift.code: state.quantities.get(gift.code, 0) + 1,
+    }
+    result = schemas.SweetGiftAssemblyOut(item=_item_to_out(gift), remaining_fragments=remaining)
+    db.add(models.BetaReceipt(
+        user_id=user.id, action="assemble", request_id=body.request_id,
+        item_id=fragment.id, outcome=result.model_dump(mode="json"),
+    ))
     db.commit()
     return result
