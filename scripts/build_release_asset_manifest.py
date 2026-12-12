@@ -62,7 +62,7 @@ if (release / "games" / "item-art.js").is_file():
         r"(?:^|/)media/sweet-gifts/(?:fragment-)?(?:classic|chocolate|snacks|large)\.webp$"
         r"|(?:^|/)(?:beta-token|beta-token-still)\.webp$"
     )
-    preload = {path for path in preload if not replaced_posters.search(path.split("?", 1)[0])}
+    preload = {path for path in preload if path.startswith("media/item-frames/") or not replaced_posters.search(path.split("?", 1)[0])}
 (release / "preload.json").write_text(json.dumps(sorted(preload), separators=(",", ":")) + "\n", encoding="utf-8")
 versions = {}
 hashes = {}
