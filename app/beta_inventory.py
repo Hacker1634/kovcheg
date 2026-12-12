@@ -52,7 +52,7 @@ def read_progress(db: Session, user_id: int) -> models.BetaProgress:
 
 
 def token_balance(state: models.BetaProgress) -> int:
-    return min(beta.TOKEN_LIMIT, max(0, state.quantities.get(beta.TOKEN_CODE, 0)))
+    return max(0, state.quantities.get(beta.TOKEN_CODE, 0))
 
 
 def gift_quantity(state: models.BetaProgress, code: str) -> int:

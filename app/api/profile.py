@@ -1608,8 +1608,7 @@ def _open_beta_box(
     reward_item = _item_to_out(token)
     current_tokens = beta_inventory.token_balance(state)
     minimum = beta.TOKEN_DROP_MINIMUMS[item.code]
-    rolled = minimum + secrets.randbelow(beta.TOKEN_DROP_MAX - minimum + 1)
-    granted = min(rolled, beta.TOKEN_LIMIT - current_tokens)
+    granted = minimum + secrets.randbelow(beta.TOKEN_DROP_MAX - minimum + 1)
     result = schemas.LootboxOpenResult(
         opening_id=0, request_id=body.request_id, starting_stars=starting_stars,
         star_sequence=star_sequence,
@@ -1620,7 +1619,7 @@ def _open_beta_box(
         rewards=[schemas.LootboxRewardOut(
             kind="item", amount=granted, label=f"{token.name} ×{granted}",
             item=reward_item, icon=token.icon, rarity=token.rarity,
-        )] if granted else [],
+        )],
         item=reward_item, quantity=granted,
         balance=user.wallet.balance if user.wallet else 0, xp=user.xp,
     )

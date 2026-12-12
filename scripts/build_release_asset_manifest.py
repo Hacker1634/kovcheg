@@ -57,6 +57,11 @@ if "--defer-arcade" in sys.argv[3:]:
         return not (game_media.search(bare) or game_modules.match(bare)
                     or bare.rsplit("/", 1)[-1] in game_css)
     preload = {path for path in paths if initial_asset(path)}
+    retired_entry_images = {
+        "/static/img/ui/villager_assistant.svg", "media/wheel-original.png",
+        *("/static/img/items/lootbox_" + tier + ".png" for tier in ("common", "rare", "epic", "seasonal")),
+    }
+    preload = {path for path in preload if path.split("?", 1)[0] not in retired_entry_images}
 if (release / "games" / "item-art.js").is_file():
     replaced_posters = re.compile(
         r"(?:^|/)media/sweet-gifts/(?:fragment-)?(?:classic|chocolate|snacks|large)\.webp$"
