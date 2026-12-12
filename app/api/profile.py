@@ -1765,7 +1765,7 @@ def assemble_sweet_gift(
 def _assemble_beta_gift(
     body: schemas.OpenLootboxRequest, user: models.User, db: Session,
 ) -> schemas.SweetGiftAssemblyOut:
-    beta_inventory.lock_progress(db, user.id)
+    state = beta_inventory.lock_progress(db, user.id)
     receipt = beta_inventory.receipt(db, user.id, "assemble", body.request_id, body.item_id)
     if receipt is not None:
         return schemas.SweetGiftAssemblyOut.model_validate({**receipt.outcome, "replayed": True})
@@ -1776,6 +1776,10 @@ def _assemble_beta_gift(
     gift = db.query(models.Item).filter_by(code=f"sweet_gift_{variant}").one_or_none()
     if gift is None:
         raise HTTPException(503, "Подарок временно недоступен")
+    quantity = beta_inventory.gift_quantity(state, gift.code)
+    if quantity >= 2_000_000_000:
+        raise HTTPException(409, "Достигнут максимальный размер стака подарков")
+    state.quantities = {**state.quantities, gift.code: quantity + 1}
     result = schemas.SweetGiftAssemblyOut(item=_item_to_out(gift), remaining_fragments=GIFT_FRAGMENT_COST)
     db.add(models.BetaReceipt(
         user_id=user.id, action="assemble", request_id=body.request_id,

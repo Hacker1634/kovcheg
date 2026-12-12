@@ -1,6 +1,6 @@
 services:
   kovcheg:
-    image: "kovcheg-winter:beta-r97"
+    image: "kovcheg-winter:gift-cinematic-r100"
     environment:
       HF_HUB_OFFLINE: "1"
       KOVCHEG_BETA: "1"

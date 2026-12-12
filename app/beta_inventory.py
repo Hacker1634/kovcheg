@@ -55,10 +55,17 @@ def token_balance(state: models.BetaProgress) -> int:
     return min(beta.TOKEN_LIMIT, max(0, state.quantities.get(beta.TOKEN_CODE, 0)))
 
 
+def gift_quantity(state: models.BetaProgress, code: str) -> int:
+    return max(DEMO_ITEMS[code], state.quantities.get(code, 0))
+
+
 def visible_quantities(state: models.BetaProgress) -> dict[str, int]:
     # Earlier beta releases consumed these samples. Always project their
     # current infinite supply, preserving the player's earned token balance.
     quantities = {code: state.quantities.get(code, 1) for code in PREVIEW_WARDROBE}
+    for variant in GIFTS:
+        code = f"sweet_gift_{variant}"
+        quantities[code] = gift_quantity(state, code)
     token_count = token_balance(state)
     if token_count > 0:
         quantities[beta.TOKEN_CODE] = token_count
