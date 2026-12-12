@@ -9,7 +9,7 @@ GUEST_COOKIE = "kovcheg_beta"
 TOKEN_CODE = "beta_token"
 TOKEN_ICON = "/static/img/items/beta-token.webp"
 PREVIEW_BOXES = (
-    "lootbox_winter-seasonal", "lootbox_winter-ice", "lootbox_legendary",
+    "lootbox_winter-seasonal", "lootbox_winter-ice", "lootbox_seasonal",
     "lootbox_epic", "lootbox_rare", "lootbox_common",
 )
 PREVIEW_TREE_DECOR = (

@@ -29,12 +29,17 @@ def lock_progress(db: Session, user_id: int) -> models.BetaProgress:
         state = models.BetaProgress(user_id=user_id, quantities=quantities, skin={}, tree=[])
         db.add(state)
         db.flush()
+    elif "lootbox_legendary" in state.quantities:
+        quantities = dict(state.quantities)
+        quantity = quantities.pop("lootbox_legendary")
+        quantities.setdefault("lootbox_seasonal", quantity)
+        state.quantities = quantities
     return state
 
 
 def read_progress(db: Session, user_id: int) -> models.BetaProgress:
     state = db.get(models.BetaProgress, user_id)
-    if state is None:
+    if state is None or "lootbox_legendary" in state.quantities:
         state = lock_progress(db, user_id)
         db.commit()
     return state
