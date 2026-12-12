@@ -1,0 +1,1032 @@
+import { icon } from "../ui.js";
+import { itemArtMarkup } from "../games/item-art.js";
+import { get, post, iconHtml, productImg, versionedAssetUrl } from "../api.js";
+
+import { playUISound, getSettings } from "./settings.js";
+import { mountCharacterCard, personCodes, skinRewardArt } from "./character.js";
+import { mountCustomScene } from "../games/custom-scene.js";
+import { itemPreviewMarkup, loadItemPreview, sweetFragmentVariant, sweetGiftVariant } from "./product-models.js";
+import { showGiftAssembly } from "./gift-assembly.js";
+import { presentGift } from "./gift-opening.js";
+import { isLegendaryKovboxReward, presentKovbox } from "../games/kovbox-stage.js";
+import { createKovboxSound, KOVBOX_OPENING_MS, kovboxSoundTheme, prepareKovboxSounds } from "../games/kovbox-audio.js";
+const escapeHtml = (s = "") =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const balanceFormat = new Intl.NumberFormat("ru");
+const kovboxSound = createKovboxSound();
+
+const INVITE_GAMES = [
+  ["arena","Фрост-пост"],
+  ["ice","Хрустопад"],
+  ["train","Полярный экспресс"],
+];
+const inviteRetryAt = new Map();
+
+let _profileRoot = null;
+let _profileData = null;
+
+function makeLootboxRequestId() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  if (window.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    return "lb_" + Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
+  }
+  return "lb_" + Date.now() + "_" + String(performance.now()).replace(".", "");
+}
+
+function kovbaksWord(n) {
+  const abs = Math.abs(n) % 100;
+  const last = abs % 10;
+  if (abs > 10 && abs < 20) return "Ковбаксов";
+  if (last === 1) return "Ковбакс";
+  if (last >= 2 && last <= 4) return "Ковбакса";
+  return "Ковбаксов";
+}
+
+const PROFILE_INVENTORY_LIMIT = 9;
+
+const KOVBOX_ORDER = new Map([
+  ["winter-seasonal", 0], ["winter-ice", 1], ["seasonal", 2], ["legendary", 2],
+  ["epic", 3], ["rare", 4], ["common", 5],
+  ["sweet-gift-classic", 6], ["sweet-gift-chocolate", 7], ["sweet-gift-snacks", 8], ["sweet-gift-large", 9],
+]);
+function profileInventory(rows) {
+  return (rows || []).filter(({ item }) => !item?.skin_slot).sort((a, b) =>
+    (KOVBOX_ORDER.get(a.item.lootbox_pool_code) ?? 10) - (KOVBOX_ORDER.get(b.item.lootbox_pool_code) ?? 10));
+}
+
+function showInventoryQuantity(item) {
+  return !window.kov.beta || item.code === "beta_token";
+}
+
+function invCell(row) {
+  return `
+    <button type="button" class="inv-cell" data-item-id="${row.item.id}"${row.item.lootbox_pool_code ? " data-kovbox" : ""} title="${escapeHtml(row.item.name)}">
+      ${showInventoryQuantity(row.item) ? `<span class="qty">×${row.quantity}</span>` : ""}
+      ${productImg(row.item, "lg")}
+      <span class="name">${escapeHtml(row.item.name)}</span>
+    </button>`;
+}
+
+function inventoryGrid(inventory) {
+  return `<div class="inv-grid inventory-grid">${inventory.length
+    ? inventory.map(invCell).join("")
+    : '<div class="empty">Пока пусто.</div>'}</div>`;
+}
+
+function rewardTierLabel(reward) {
+  const tier = reward?.item?.lootbox_reward_tier || "normal";
+  if (isLegendaryKovboxReward(reward)) return "Легендарная награда";
+  if (tier === "special") return "Особая награда";
+  return reward?.presentation_kind === "item" ? (reward.rarity || "Предмет") : "Награда";
+}
+
+function taskRewardsHtml(t) {
+  const rewards = [];
+  if (Number(t.reward) > 0) rewards.push(`<span class="task-reward-badge">${iconHtml("/static/releases/winter-2026-r3/media/coin.png", "sm", "")} ${t.reward} ковбаксов</span>`);
+  if (Number(t.xp_reward) > 0) rewards.push(`<span class="task-reward-badge">${iconHtml("/static/img/ui/xp.png", "sm", "")} ${t.xp_reward} XP</span>`);
+  if (t.reward_item_id && Number(t.reward_item_quantity) > 0) {
+    rewards.push(`<span class="task-reward-badge">${iconHtml(t.reward_item_icon || "/static/img/ui/box.svg", "sm", "")} ×${t.reward_item_quantity} ${escapeHtml(t.reward_item_name || "предмет")}</span>`);
+  }
+  return rewards.length ? `<span class="task-rewards">${rewards.join("")}</span>` : `<span class="task-rewards">Без награды</span>`;
+}
+
+function userTaskRow(ut) {
+  return `
+    <div class="task-row" data-user-task-id="${ut.id}">
+      <div class="meta">
+        <h4>${escapeHtml(ut.task.name)}</h4>
+        <p>Награда: ${taskRewardsHtml(ut.task)}</p>
+      </div>
+      <span style="color: var(--success); font-size:18px">●</span>
+    </div>`;
+}
+
+export async function renderProfile(root, snapshot) {
+  _profileRoot = root;
+  _profileData = null;
+  root.innerHTML = `<div class="card"><p>Загрузка…</p></div>`;
+  const profile = snapshot || await get("/api/profile/me");
+  const data = {...profile, inventory: profileInventory(profile.inventory)};
+  _profileData = data;
+  const user = data.user;
+  const profileName = window.kov.beta
+    ? [user.first_name, user.last_name].filter(Boolean).join(" ") || "Игрок"
+    : user.first_name || "Гражданин";
+  const photoOrEmoji = user.photo_url
+    ? `<img src="${escapeHtml(user.photo_url)}" alt="Аватар" data-kov-fallback="/static/img/villager.svg"
+      style="width:100%;height:100%;object-fit:cover;border-radius:14px" />`
+    : '<img src="/static/img/villager.svg" alt="Аватар" class="hero-img hero-img-head">';
+
+  root.innerHTML = `
+    <header class="station-page-heading station-profile-heading">
+      <div>
+        <h1>${escapeHtml(profileName)}</h1>
+        <div class="subtitle">${escapeHtml(user.role)}</div>
+      </div>
+      <div class="station-profile-avatar">${photoOrEmoji}</div>
+    </header>
+
+    <div class="profile-overview-grid">
+      <div class="card wallet-card profile-overview-card" data-section="balance">
+        <div class="inv-row-title profile-compact-title">
+          <h3 class="card-title">Баланс</h3>
+          <div class="wallet-actions">
+            <button class="btn btn-transfer-compact" data-action="transfer-history" aria-label="История переводов">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <polyline points="12 6 12 12 16 14"/>
+              </svg>
+            </button>
+            <button class="btn btn-transfer-compact" data-action="transfer" aria-label="Перевести">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="19" x2="12" y2="5"/>
+                <polyline points="5 12 12 5 19 12"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div class="station-wallet-stats">
+          <div class="station-wallet-stat wallet-balance-value">
+            ${icon("coin")}<strong>${balanceFormat.format(user.balance)}</strong><span>Ковбаксы</span>
+          </div>
+          <div class="station-wallet-stat">
+            ${icon("snowflake")}<strong class="wallet-snow-value">${balanceFormat.format(user.snowflakes ?? 0)}</strong><span>Снежинки</span>
+          </div>
+          <div class="station-wallet-stat wallet-level-value">
+            ${icon("xp")}<strong>${data.bp_level ?? 0}</strong><span>Уровень XP</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="character-card" class="custom-profile-grid"></div>
+
+    <div class="card" data-section="inventory">
+      <div class="inv-row-title">
+        <h3 class="card-title">Инвентарь</h3>
+        ${data.inventory.length > PROFILE_INVENTORY_LIMIT ? `<button class="see-all" data-action="all-inv">Смотреть все</button>` : ""}
+      </div>
+      ${inventoryGrid(data.inventory.slice(0, PROFILE_INVENTORY_LIMIT))}
+    </div>
+
+    <div data-section="tasks">
+      <h3 class="card-title profile-section-title">Задания ${data.user_tasks.length > 3 ? `<button class="see-all" data-action="all-mytasks">Смотреть все</button>` : ""}</h3>
+      ${
+        data.user_tasks.length === 0
+          ? `<div class="empty">Нет активных заданий. Начни задание на вкладке «Главная».</div>`
+          : `<div class="tasks-list">${data.user_tasks.slice(0, 3).map(userTaskRow).join("")}</div>`
+      }
+    </div>
+  `;
+
+  mountCharacterCard(root, data);
+
+  // Event delegation — all profile clicks handled here, no re-binding on section update
+  if (!root._profileDelegationBound) {
+    root._profileDelegationBound = true;
+    root.addEventListener("click", function(e) {
+      var d = _profileData;
+      if (!d) return;
+      var actionEl = e.target.closest("[data-action]");
+      if (actionEl) {
+        switch (actionEl.dataset.action) {
+          case "transfer": openTransferDialog(d.user); return;
+          case "transfer-history": openTransactionHistory(); return;
+          case "all-inv": openAllInventory(d.inventory, actionEl); return;
+          case "all-mytasks": openAllMyTasks(d.user_tasks, root); return;
+          case "open-battlepass": window.kov.setTab("battlepass"); return;
+        }
+      }
+      var itemCell = e.target.closest("[data-item-id]");
+      if (itemCell) {
+        var id = Number(itemCell.dataset.itemId);
+        var row = d.inventory.find(function(r) { return r.item.id === id; });
+        if (row) openItemActionsDialog(row, { opener: itemCell });
+        return;
+      }
+      var taskRow = e.target.closest("[data-user-task-id]");
+      if (taskRow) {
+        var id = Number(taskRow.dataset.userTaskId);
+        var ut = d.user_tasks.find(function(u) { return u.id === id; });
+        if (ut) openUserTaskDialog(ut, root);
+      }
+    });
+  }
+  root._resumeLootboxOnShow?.();
+  root._resumeLootboxOnShow = window.kov?.onTabShow("profile", resumePendingLootboxReveal);
+}
+
+export function renderChat(root) {
+  root.innerHTML = `<div class="chat-card">
+      <div id="online-avatars" class="station-chat-avatars"></div>
+      <div class="chat-messages" id="chat-messages">
+        <div class="empty">Загрузка…</div>
+      </div>
+      <div class="chat-input-row">
+        <button class="chat-game-btn" id="game-invite-toggle" type="button" aria-label="Пригласить в игру">
+          <img src="/static/img/ui/gamepad.svg" alt="" width="24" height="24"/>
+        </button>
+        <input type="text" class="chat-input" id="chat-input" aria-label="Сообщение" placeholder="Написать сообщение…" maxlength="500"/>
+        <button class="chat-send-btn" id="chat-send-btn" type="button" aria-label="Отправить сообщение">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12"/>
+            <polyline points="12 5 19 12 12 19"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+  `;
+  installAvatarFallback(root);
+  bindChatInput(root);
+  void loadChat(root);
+  void loadOnlineAvatars(root);
+  const poll = setInterval(() => {
+    if (!root.isConnected) clearInterval(poll);
+    else if (!document.hidden && !root.closest("[inert]")) void loadChat(root);
+  }, 4000);
+}
+
+function installAvatarFallback(container) {
+  container.addEventListener("error",event=>{
+    if(event.target.matches?.(".chat-photo")) event.target.remove();
+  },true);
+}
+
+function avatarHtml(p, size) {
+  let src="";
+  try {
+    const url=new URL(p?.photo_url || "",location.href);
+    if(p?.photo_url && (url.protocol==="https:" || url.origin===location.origin)) src=url.href;
+  } catch {}
+  return `<span class="chat-photo-avatar" aria-hidden="true" style="--avatar-size:${size}px">
+    <img alt="" src="${new URL("../media/profile.png",import.meta.url).pathname}" class="chat-photo-placeholder">
+    ${src ? `<img alt="" src="${escapeHtml(src)}" class="chat-photo" referrerpolicy="no-referrer" decoding="async">` : ""}
+  </span>`;
+}
+
+async function loadOnlineAvatars(root) {
+  try {
+    const data = await get("/api/profile/players");
+    const container = root.querySelector("#online-avatars");
+    if (!container) return;
+    if (!data || data.length === 0) { container.innerHTML = ""; return; }
+    const players = [...data]
+      .sort((a, b) => (a.is_online === b.is_online ? 0 : a.is_online ? -1 : 1))
+      .slice(0, 12);
+    container.innerHTML = players.map(p => `
+      <button class="chat-avatar-button" type="button" data-player-id="${p.id}"
+        aria-label="${escapeHtml(p.first_name || "Игрок")}">${avatarHtml(p,26)}</button>`).join("");
+    container.querySelectorAll("[data-player-id]").forEach(el => {
+      el.addEventListener("click", async () => {
+        const pid = Number(el.dataset.playerId);
+        try {
+          const profile = await get("/api/profile/" + pid, {force:true, cache:false});
+          if (root.isConnected) showPlayerProfile(profile, el);
+        } catch (e) { window.kov.toast(e.message); }
+      });
+    });
+  } catch (e) { /* non-critical: avatars stay empty */ }
+}
+
+function showPlayerProfile(profile, opener) {
+  const name = profile.name || profile.first_name || "Игрок";
+  const stats = profile.stats;
+  const number = value => balanceFormat.format(Number(value) || 0);
+  const metrics = stats ? `
+    <dl class="public-player-metrics" aria-label="Баланс и опыт">
+      <div><dt>Ковбаксы</dt><dd>${icon("coin")}<strong>${number(stats.balance)}</strong></dd></div>
+      <div><dt>Снежинки</dt><dd>${icon("snowflake")}<strong>${number(stats.snowflakes)}</strong></dd></div>
+      <div><dt>Уровень опыта</dt><dd>${icon("xp")}<strong>${number(stats.level)}</strong></dd>
+        <small>${number(stats.xp)} XP · Пропуск ${number(stats.bp_level)}</small>
+      </div>
+    </dl>` : "";
+  const modal = window.kov.showModal(`
+    <button class="close" type="button" aria-label="Закрыть профиль" onclick="closeModal()">×</button>
+    <div class="public-player-identity">
+      <div class="public-player-avatar">${avatarHtml(profile,64)}</div>
+      <h2>${escapeHtml(name)}</h2>
+      <p>${escapeHtml(profile.role || "Гражданин")}</p>
+    </div>
+    <div class="public-player-models">
+      <figure class="public-player-character">
+        <div class="custom-stage-3d" tabindex="0" role="group" aria-label="Повернуть персонажа"></div>
+        <figcaption>Персонаж</figcaption>
+      </figure>
+      <figure class="public-player-tree">
+        <div class="custom-stage-3d" tabindex="0" role="group" aria-label="Повернуть ёлочку"></div>
+        <figcaption>Ёлочка</figcaption>
+      </figure>
+    </div>${metrics}`, {stack:true, opener, preserveScroll:true, label:name});
+  modal.classList.add("public-player-dialog");
+  installAvatarFallback(modal);
+  mountCustomScene(modal.querySelector(".public-player-character .custom-stage-3d"), {
+    base:"person", codes:personCodes(profile.skin_loadout), interactive:true,
+  });
+  mountCustomScene(modal.querySelector(".public-player-tree .custom-stage-3d"), {
+    base:"tree", codes:profile.tree_loadout?.equipped || [], interactive:true,
+  });
+}
+
+const chatRequests=new WeakMap();
+
+async function loadChat(root) {
+  const container=root.querySelector("#chat-messages");
+  if(!container) return;
+  const version=(chatRequests.get(root)||0)+1;
+  chatRequests.set(root,version);
+  try {
+    const messages=await get("/api/chat/messages?limit=50",{force:true,cache:false});
+    if(!container.isConnected || chatRequests.get(root)!==version) return;
+    const previous=new Map([...container.children].filter(row=>row.dataset.messageId).map(row=>[row.dataset.messageId,row]));
+    const pinned=container.scrollHeight-container.scrollTop-container.clientHeight<48 || !previous.size;
+    const anchor=pinned?null:[...previous.values()].find(row=>row.offsetTop+row.offsetHeight>container.scrollTop);
+    const anchorOffset=anchor?anchor.offsetTop-container.scrollTop:0;
+    for(const empty of container.querySelectorAll(".empty")) empty.remove();
+    for(const message of messages) {
+      const key=String(message.id);
+      if(previous.delete(key)) continue;
+      const row=document.createElement("article");
+      row.dataset.messageId=key;
+      row.className="chat-msg "+(message.user_id===window.kov.me?.id?"chat-msg-mine":"chat-msg-other");
+      row.innerHTML=`<div class="chat-msg-header">
+        ${avatarHtml({photo_url:message.user_photo_url},25)}
+        <span class="chat-msg-name">${escapeHtml(message.user_name)}</span>
+        <span class="chat-msg-time">${escapeHtml(message.created_at_msk||"")}</span>
+      </div><div class="chat-msg-text">${escapeHtml(message.content)}</div>`;
+      container.append(row);
+    }
+    for(const row of previous.values()) row.remove();
+    if(!messages.length) container.innerHTML='<div class="empty">Чат пуст. Напиши первым!</div>';
+    if(pinned) container.scrollTop=container.scrollHeight;
+    else if(anchor?.isConnected) container.scrollTop=anchor.offsetTop-anchorOffset;
+  } catch {
+    if(container.isConnected && !container.querySelector("[data-message-id]"))
+      container.innerHTML='<div class="empty">Не удалось загрузить чат</div>';
+  }
+}
+
+function bindChatInput(root) {
+  const input = root.querySelector("#chat-input");
+  const sendBtn = root.querySelector("#chat-send-btn");
+  const gameInviteToggle = root.querySelector("#game-invite-toggle");
+  if (!input || !sendBtn) return;
+
+  async function send() {
+    const text = input.value.trim();
+    if (!text || sendBtn.disabled) return;
+    sendBtn.disabled = true;
+    try {
+      await post("/api/chat/send", { content: text, message_type: "text" });
+      if (input.value.trim() === text) input.value = "";
+      loadChat(root);
+    } catch (err) {
+      window.kov.toast(err.message);
+    } finally { sendBtn.disabled = false; }
+  }
+
+  sendBtn.addEventListener("click", send);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) send();
+  });
+
+  gameInviteToggle?.addEventListener("click", () => {
+    const modal = window.kov.showModal(`
+      <button class="close" type="button" aria-label="Закрыть" onclick="closeModal()">×</button>
+      <h2>Пригласить в игру</h2>
+      <div class="game-invite-games">
+        ${INVITE_GAMES.map(([id,name]) => `
+          <button type="button" class="game-invite-game" data-game="${id}">
+            <img src="${new URL("../media/arcade/" + id + ".webp", import.meta.url)}"
+                 alt="" width="90" height="45">
+            <span class="game-name">${name}</span>
+          </button>`).join("")}
+      </div>`, {stack:true, label:"Пригласить в игру"});
+    modal.querySelectorAll("[data-game]").forEach(button => button.addEventListener("click", () => {
+      const game = INVITE_GAMES.find(([id]) => id === button.dataset.game);
+      if (game) void showPlayerPicker(game, modal);
+    }));
+  });
+
+  async function showPlayerPicker([gameId,gameName], opener) {
+    try {
+      const players = (await get("/api/profile/players", {force:true}))
+        .filter(player => player.id !== window.kov.me?.id);
+      if (!opener.isConnected) return;
+      const modal = window.kov.showModal(`
+        <button class="close" type="button" aria-label="Назад" onclick="closeModal()">×</button>
+        <h2>${gameName}</h2>
+        <div class="player-picker-list">
+          ${players.length ? players.map(p => `
+            <button type="button" class="player-picker-item" data-id="${p.id}">
+              ${avatarHtml(p,32)}
+              <span class="player-name">${escapeHtml(p.first_name || "Игрок")}</span>
+            </button>`).join("") : '<div class="empty">Нет игроков</div>'}
+        </div>`, {stack:true, label:"Выбери игрока"});
+
+      installAvatarFallback(modal);
+      for (const button of modal.querySelectorAll(".player-picker-item")) {
+        const playerId = Number(button.dataset.id);
+        function updateCooldown() {
+          const time = (inviteRetryAt.get(playerId) || 0) - Date.now();
+          button.disabled = time > 0;
+          if (time > 0) setTimeout(() => { if (button.isConnected) updateCooldown(); }, time);
+        }
+        updateCooldown();
+        button.addEventListener("click", async () => {
+          if (button.disabled) return;
+          button.disabled = true;
+          try {
+            await post("/api/game/invite", {game:gameId, to_user_id:playerId});
+            inviteRetryAt.set(playerId, Date.now()+60000);
+            window.kov.toast("Приглашение отправлено");
+          } catch (error) {
+            window.kov.toast(error.message);
+          } finally {
+            if (button.isConnected) updateCooldown();
+          }
+        });
+      }
+    } catch (error) {
+      window.kov.toast(error.message || "Не удалось загрузить игроков");
+    }
+  }
+}
+
+async function _updateSections(sectionNames) {
+  var root = _profileRoot;
+  if (!root) return;
+  try {
+    var data = await get("/api/profile/me", { force: true });
+    data = { ...data, inventory: profileInventory(data.inventory) };
+    _profileData = data;
+    var user = data.user;
+    if (window.kov.me) Object.assign(window.kov.me, user);
+
+    if (sectionNames.indexOf("balance") !== -1) {
+      const total = root.querySelector('[data-section="balance"] .wallet-balance-value strong');
+      if (total) total.textContent = balanceFormat.format(user.balance);
+      const snow = root.querySelector(".wallet-snow-value");
+      if (snow) snow.textContent = balanceFormat.format(user.snowflakes ?? 0);
+      var xpEl = root.querySelector('[data-section="balance"] .wallet-level-value strong');
+      if (xpEl) xpEl.textContent = String(data.bp_level ?? 0);
+    }
+
+    if (sectionNames.indexOf("inventory") !== -1) {
+      var section = root.querySelector('[data-section="inventory"]');
+      if (section) {
+        var seeAll = data.inventory.length > PROFILE_INVENTORY_LIMIT ? '<button class="see-all" data-action="all-inv">Смотреть все</button>' : "";
+        var grid = inventoryGrid(data.inventory.slice(0, PROFILE_INVENTORY_LIMIT));
+        section.innerHTML = '<div class="inv-row-title"><h3 class="card-title">Инвентарь</h3>' + seeAll + "</div>" + grid;
+      }
+    }
+
+    if (sectionNames.indexOf("character") !== -1) {
+      mountCharacterCard(root, data);
+    }
+
+    if (sectionNames.indexOf("tasks") !== -1) {
+      var section = root.querySelector('[data-section="tasks"]');
+      if (section) {
+        var titleBtn = data.user_tasks.length > 3 ? '<button class="see-all" data-action="all-mytasks">Смотреть все</button>' : "";
+        var body = data.user_tasks.length === 0
+          ? '<div class="empty">Нет активных заданий. Начни задание на вкладке «Главная».</div>'
+          : '<div class="tasks-list">' + data.user_tasks.slice(0, 3).map(userTaskRow).join("") + "</div>";
+        section.innerHTML = '<h3 class="card-title profile-section-title">Задания ' + titleBtn + "</h3>" + body;
+      }
+    }
+  } catch (err) {
+    // Keep the last confirmed UI instead of replacing it with an error/skeleton.
+    console.warn("Не удалось обновить разделы профиля", err);
+    window.kov.toast("Не удалось обновить данные. Показано последнее сохранённое состояние.");
+  }
+}
+
+function bindCellActions(scope, inventory, options = {}) {
+  scope.querySelectorAll(".inv-cell").forEach((cell) => {
+    cell.addEventListener("click", () => {
+      const id = Number(cell.dataset.itemId);
+      const row = inventory.find((r) => r.item.id === id);
+      if (row) openItemActionsDialog(row, { ...options, opener: cell });
+    });
+  });
+}
+
+function openItemActionsDialog(row, options = {}) {
+  const item = row.item;
+  const beta = window.kov.beta;
+  const canOpen = Boolean(item.lootbox_pool_code && !sweetGiftVariant(item.lootbox_pool_code));
+  if (canOpen) prepareKovboxSounds();
+  const canGift = !beta && item.can_gift;
+  const assemblyCost = _profileData?.gift_fragment_cost || 10;
+  const isFragment = Boolean(sweetFragmentVariant(item.code));
+  const canRequestDelivery = !beta && item.code !== "beta_token" && !item.code.startsWith("sweet_prize_") && !item.lootbox_pool_code && !isFragment && item.code !== "snowflake" && !item.skin_slot;
+  const canActivate = isFragment || canRequestDelivery;
+  const activationLocked = !beta && isFragment && row.quantity < assemblyCost;
+  const itemMeta = [
+    showInventoryQuantity(item) ? `×${row.quantity}` : "",
+    item.category,
+  ].filter(Boolean).join(" · ");
+  const openRequestId = makeLootboxRequestId();
+  const modal = window.kov.showModal(`
+    <button class="close" type="button" aria-label="Закрыть" onclick="closeModal()">×</button>
+    <div class="item-actions-head">
+      ${itemPreviewMarkup(item)}
+      <h2>${escapeHtml(item.name)}</h2>
+      ${itemMeta ? `<div class="item-meta">${escapeHtml(itemMeta)}</div>` : ""}
+    </div>
+    <div class="item-actions-grid">
+      ${!beta ? `<button class="btn btn-outline" type="button" id="ia-gift" ${canGift ? "" : "disabled"}>Подарить</button>
+      <button class="btn btn-outline" type="button" id="ia-sell" ${canGift ? "" : "disabled"}>Продать</button>` : ""}
+      ${canActivate ? `<button class="btn ${isFragment ? "btn-outline " : ""}item-action-wide" type="button" id="ia-activate"
+        ${activationLocked ? "disabled" : ""} title="${activationLocked ? `Нужно ${assemblyCost} фрагментов` : ""}">
+        ${isFragment ? (beta ? "Собрать" : activationLocked ? `Собрать · нужно ${assemblyCost}` : `Собрать · ×${assemblyCost}`) : "Получить"}
+      </button>` : ""}
+      ${row.item.skin_slot ? `<button class="btn btn-outline item-action-wide" type="button" id="ia-equip">Надеть</button>` : ""}
+      ${canOpen ? `<button class="btn item-action-wide" type="button" id="ia-open-lootbox">Открыть</button>` : ""}
+    </div>
+  `, { stack: Boolean(options.stack), keepParent: Boolean(options.stack), opener: options.opener,
+    preserveScroll: true, label: item.name });
+  modal.classList.add("inventory-item-dialog");
+
+  modal.querySelector("#ia-gift")?.addEventListener("click", () => {
+    if (!canGift) return;
+    window.closeModal();
+    setTimeout(() => openGiftDialog(item, row.quantity), 80);
+  });
+  modal.querySelector("#ia-sell")?.addEventListener("click", () => {
+    if (!canGift) return;
+    window.closeModal();
+    setTimeout(() => openSellDialog(item, row.quantity), 80);
+  });
+  modal.querySelector("#ia-equip")?.addEventListener("click", async () => {
+    const button = modal.querySelector("#ia-equip");
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      await post("/api/profile/skins/equip", {
+        item_id: row.item.id,
+        slot: row.item.skin_slot,
+      });
+      window.kov.toast(`«${row.item.name}» надет`);
+      closeModal();
+    } catch (error) {
+      button.disabled = false;
+      window.kov.toast(error.message || "Не удалось надеть скин");
+    }
+  });
+
+  modal.querySelector("#ia-activate")?.addEventListener("click", async () => {
+    const button = modal.querySelector("#ia-activate");
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      if (isFragment) {
+        const result = await post("/api/profile/inventory/assemble-sweet-gift", {
+          item_id: item.id, request_id: openRequestId,
+        }, {idempotencyKey:openRequestId});
+        if (modal.isConnected) window.closeModal();
+        _updateSections(["inventory"]);
+        showGiftAssembly(result.item);
+        return;
+      } else {
+        await post("/api/profile/inventory/request-item", { item_id: item.id, recipient: "", quantity: 1 });
+        window.kov.toast(`Заявка на «${item.name}» отправлена`);
+      }
+      window.closeModal();
+      _updateSections(["inventory", "balance", "character"]);
+    } catch (err) {
+      button.disabled = false;
+      window.kov.toast(err.message);
+    }
+  });
+  const preview = loadItemPreview(modal, item, getSettings().reduceMotion);
+  modal.querySelector("#ia-open-lootbox")?.addEventListener("click", async () => {
+    const button = modal.querySelector("#ia-open-lootbox");
+    if (button.disabled) return;
+    button.disabled = true;
+    prepareKovboxSounds();
+    try {
+      var result = await post("/api/profile/inventory/open-lootbox", {
+        item_id: item.id,
+        request_id: openRequestId,
+      });
+      const pose = preview?.pose();
+      window.closeModal();
+      _updateSections(["inventory", "balance", "character"]);
+      try { sessionStorage.setItem(pendingLootboxKey(), JSON.stringify(result)); } catch (_) {}
+      showLootboxExperience(result, pose);
+    } catch (err) {
+      button.disabled = false;
+      window.kov.toast(err.message);
+    }
+  });
+}
+
+function openAllInventory(inventory, opener) {
+  const modal = window.kov.showModal(`
+    <header class="inventory-dialog-head">
+      <h2>Инвентарь</h2>
+      <button class="close" type="button" aria-label="Закрыть" onclick="closeModal()">×</button>
+    </header>
+    ${inventoryGrid(inventory)}
+  `, { opener, preserveScroll: true, label: "Инвентарь" });
+  modal.classList.add("inventory-dialog");
+  modal.closest(".modal-overlay").classList.add("inventory-glass-overlay");
+  bindCellActions(modal, inventory, { stack: true });
+}
+
+function openAllMyTasks(myTasks, root) {
+  const modal = window.kov.showModal(`
+    <button class="close" onclick="closeModal()">×</button>
+    <h2>Мои задания</h2>
+    <p class="card-sub" style="margin: 0 0 14px">Активные задания в работе.</p>
+    ${myTasks.length === 0
+      ? `<div class="empty">Нет активных заданий.</div>`
+      : `<div class="tasks-list">${myTasks.map(userTaskRow).join("")}</div>`}
+  `);
+  modal.querySelectorAll(".task-row").forEach((row) =>
+    row.addEventListener("click", () => {
+      const id = Number(row.dataset.userTaskId);
+      const ut = myTasks.find((u) => u.id === id);
+      if (!ut) return;
+      window.closeModal();
+      setTimeout(() => openUserTaskDialog(ut, root), 80);
+    }),
+  );
+}
+
+async function openTransferDialog(user) {
+  const modal = window.kov.showModal(`
+    <button class="close" onclick="closeModal()">×</button>
+    <h2>Перевод K</h2>
+    <p style="color:var(--text-soft); font-size:13px">Баланс: <strong>${user.balance}</strong></p>
+    <label class="field-label">Кому</label>
+    <select class="input" id="recipient">
+      <option value="">Загрузка…</option>
+    </select>
+    <label class="field-label">Сумма</label>
+    <input class="input" id="amount" type="number" min="1" placeholder="100" />
+    <button class="btn btn-transfer-confirm" id="send-btn">Отправить</button>
+  `);
+  const select = modal.querySelector("#recipient");
+  let players = [];
+  try {
+    players = await get("/api/profile/players");
+  } catch (err) {
+    select.innerHTML = `<option value="">Не удалось загрузить</option>`;
+    window.kov.toast(err.message);
+    return;
+  }
+  if (!players.length) {
+    select.innerHTML = `<option value="">Нет других игроков</option>`;
+    return;
+  }
+  select.innerHTML = players
+    .map((p) => `<option value="uid:${p.id}">${escapeHtml(p.first_name)}</option>`)
+    .join("");
+
+  modal.querySelector("#send-btn").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    const recipient = select.value;
+    const amount = Number(modal.querySelector("#amount").value);
+    if (!recipient || !amount) return window.kov.toast("Заполни поля");
+    button.disabled = true;
+    button.textContent = "Отправляем…";
+    try {
+      await post("/api/profile/transfer", { recipient, amount });
+      window.closeModal();
+      _updateSections(["balance"]);
+      window.kov.toast("Отправлено");
+    } catch (err) {
+      button.disabled = false;
+      button.textContent = "Отправить";
+      window.kov.toast(err.message);
+    }
+  });
+}
+
+function fmtTxnDate(iso) {
+  const d = new Date(iso);
+  const opts = { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow" };
+  return d.toLocaleString("ru-RU", opts).replace(",", "");
+}
+
+async function openTransactionHistory() {
+  try {
+    const txns = await get("/api/profile/transactions");
+    const modal = window.kov.showModal(`
+      <button class="close" onclick="closeModal()">×</button>
+      <h2>История операций</h2>
+      <div style="max-height:60dvh;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+        ${txns.length === 0 ? '<div class="empty">Пока нет операций</div>' : txns.map(t => {
+          const isIncoming = t.recipient_id === window.kov.me?.id;
+          const otherName = isIncoming ? t.sender_name : t.recipient_name;
+          const sign = isIncoming ? "+" : "−";
+          const cls = isIncoming ? "txn-incoming" : "txn-outgoing";
+          return `
+            <div class="txn-row ${cls}">
+              <div class="txn-info">
+                <span class="txn-other">${escapeHtml(otherName || "—")}</span>
+                ${t.note ? `<span class="txn-note">${escapeHtml(t.note)}</span>` : ""}
+              </div>
+              <div class="txn-right">
+                <span class="txn-amount">${sign}${t.amount} K</span>
+                <span class="txn-date">${fmtTxnDate(t.created_at)}</span>
+              </div>
+            </div>`;
+        }).join("")}
+      </div>
+    `);
+  } catch (e) {
+    window.kov.toast(e.message);
+  }
+}
+
+async function openGiftDialog(item, maxQty) {
+  const modal = window.kov.showModal(`
+    <button class="close" onclick="closeModal()">×</button>
+    <h2>Подарить «${escapeHtml(item.name)}»</h2>
+    <label class="field-label">Кому</label>
+    <select class="input" id="r"><option value="">Загрузка…</option></select>
+    <label class="field-label">Количество (макс. ${maxQty})</label>
+    <input class="input" id="q" type="number" min="1" max="${maxQty}" value="1" />
+    <button class="btn" id="ok" style="margin-top:14px">Подарить</button>
+  `);
+  const select = modal.querySelector("#r");
+  let players = [];
+  try {
+    players = await get("/api/profile/players");
+  } catch (err) {
+    select.innerHTML = `<option value="">Не удалось загрузить</option>`;
+    window.kov.toast(err.message);
+    return;
+  }
+  if (!players.length) {
+    select.innerHTML = `<option value="">Нет других игроков</option>`;
+    return;
+  }
+  select.innerHTML = players
+    .map((p) => `<option value="uid:${p.id}">${escapeHtml(p.first_name)}</option>`)
+    .join("");
+
+  modal.querySelector("#ok").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    const recipient = select.value;
+    const quantity = Number(modal.querySelector("#q").value);
+    if (!recipient || !quantity) return window.kov.toast("Заполни поля");
+    button.disabled = true;
+    button.textContent = "Отправляем…";
+    try {
+      await post("/api/profile/inventory/gift", { recipient, item_id: item.id, quantity });
+      window.closeModal();
+      _updateSections(["inventory", "balance", "character"]);
+      window.kov.toast(`🎁 Подарено: «${item.name}» ×${quantity}`);
+    } catch (err) {
+      button.disabled = false;
+      button.textContent = "Подарить";
+      window.kov.toast(err.message);
+    }
+  });
+}
+
+async function openSellDialog(item, maxQty) {
+  const modal = window.kov.showModal(`
+    <button class="close" onclick="closeModal()">×</button>
+    <h2>Продать «${escapeHtml(item.name)}»</h2>
+    <label class="field-label">Количество (макс. ${maxQty})</label>
+    <input class="input" id="q" type="number" min="1" max="${maxQty}" value="1" />
+    <label class="field-label">Цена за весь лот (K)</label>
+    <input class="input" id="p" type="number" min="1" value="100" />
+    <p class="card-sub" style="font-size:12px; margin:8px 0 0">Предмет появится на рынке. Любой игрок сможет купить.</p>
+    <button class="btn" id="ok" style="margin-top:14px">Выставить на рынок</button>
+  `);
+
+  modal.querySelector("#ok").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    const quantity = Number(modal.querySelector("#q").value);
+    const price = Number(modal.querySelector("#p").value);
+    if (!quantity || !price) return window.kov.toast("Заполни поля");
+    button.disabled = true;
+    button.textContent = "Выставляем…";
+    try {
+      await post("/api/market/list", { item_id: item.id, quantity, price });
+      window.closeModal();
+      _updateSections(["inventory", "balance", "character"]);
+      window.kov.toast(`🏷️ Выставлено: «${item.name}» ×${quantity} за ${price} K`);
+    } catch (err) {
+      button.disabled = false;
+      button.textContent = "Выставить на рынок";
+      window.kov.toast(err.message);
+    }
+  });
+}
+
+function openUserTaskDialog(ut, root) {
+  const modal = window.kov.showModal(`
+    <button class="close" onclick="closeModal()">×</button>
+    <h2 style="text-align:center;margin-top:0">${escapeHtml(ut.task.name)}</h2>
+    <div style="text-align:center; margin: 2px 0 10px"><span style="background:var(--primary-soft); color:var(--primary-700); padding: 3px 10px; border-radius:8px; font-size:12px; font-weight:600">В процессе</span></div>
+    <p style="color:var(--text-soft); font-size:14px; margin: 0 0 14px">${escapeHtml(ut.task.description)}</p>
+    <div class="task-card-reward">Награда: ${taskRewardsHtml(ut.task)}</div>
+    <button class="btn btn-secondary" style="margin-top:8px" onclick="closeModal()">Закрыть</button>
+    <button class="btn btn-danger" id="cancel-ut" style="margin-top:8px">Прервать задание</button>
+  `);
+
+  modal.querySelector("#cancel-ut").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = "Прерываем…";
+    try {
+      await post(`/api/tasks/${ut.id}/cancel`);
+      window.closeModal();
+      _updateSections(["tasks"]);
+      window.kov.toast("Задание прервано");
+    } catch (e) {
+      button.disabled = false;
+      button.textContent = "Прервать задание";
+      window.kov.toast(e.message);
+    }
+  });
+}
+
+function pendingLootboxKey() {
+  const identity = window.kov.me?.id ?? "guest";
+  return `kovcheg.pendingLootboxReveal.${identity}.${window.kov.beta ? "beta" : "full"}`;
+}
+
+function resumePendingLootboxReveal() {
+  if (document.querySelector(".lootbox-chest-overlay, .sweet-open")) return;
+  try {
+    const raw = sessionStorage.getItem(pendingLootboxKey());
+    if (raw) showLootboxExperience(JSON.parse(raw));
+  } catch (_) {
+    try { sessionStorage.removeItem(pendingLootboxKey()); } catch (_) {}
+  }
+}
+
+function showLootboxExperience(result, pose) {
+  if (result?.opening_mode === "sweet_gift") {
+    presentGift(result, {pose, notifyClaim() {
+      try { sessionStorage.removeItem(pendingLootboxKey()); } catch (_) {}
+      _updateSections(["inventory"]);
+    }});
+  } else if (result?.opening_mode === "choice_v2" && !result.finalized) showMegaLootboxChoices(result);
+  else showLootboxChest(result, pose);
+}
+
+function showMegaLootboxChoices(result) {
+  prepareKovboxSounds();
+  if (!Array.isArray(result?.choice_groups) || !result.choice_groups.length) {
+    window.kov.toast("В мегаковбоксе не настроены варианты наград");
+    return;
+  }
+  document.querySelector(".lootbox-chest-overlay")?.remove();
+  const overlay = document.createElement("div");
+  overlay.className = "lootbox-chest-overlay lootbox-theme-mega mega-choice-overlay";
+  overlay.innerHTML = `
+    <div class="lootbox-chest-rays" aria-hidden="true"></div>
+    <header class="lootbox-chest-head mega-choice-head">
+      <div class="lootbox-chest-kicker">Открытие</div>
+      <h2>${escapeHtml(result.pool?.name || "Мегаковбокс")}</h2>
+      <div class="lootbox-remaining" id="mega-choice-progress"><span>${result.choice_groups.length}</span></div>
+    </header>
+    <div class="lootbox-collected" aria-hidden="true"></div>
+    <div class="lootbox-reward-stage mega-choice-stage" id="mega-choice-stage"></div>
+    <div class="lootbox-chest-floor">
+      <button class="lootbox-chest-button" id="mega-chest-button" type="button" aria-label="Открыть мегаковбокс">
+        <img src="${escapeHtml(result.pool?.image_url || "/static/img/ui/box.svg")}" alt="" id="mega-chest-image"/>
+      </button>
+      <div class="lootbox-chest-hint" id="mega-choice-hint">Нажмите на ковбокс</div>
+      <button class="btn lootbox-chest-done" id="mega-choice-done" type="button" hidden>Забрать</button>
+    </div>`;
+  document.body.appendChild(overlay);
+  const stage = overlay.querySelector("#mega-choice-stage");
+  const progress = overlay.querySelector("#mega-choice-progress");
+  const progressValue = progress.querySelector("span");
+  const chestButton = overlay.querySelector("#mega-chest-button");
+  const chestImage = overlay.querySelector("#mega-chest-image");
+  const hint = overlay.querySelector("#mega-choice-hint");
+  const done = overlay.querySelector("#mega-choice-done");
+  const choices = [];
+  let index = 0;
+  let locked = false;
+  let opened = false;
+
+  function rewardCard(reward) {
+    const card = document.createElement("article");
+    card.className = `lootbox-reward-card reward-${reward.presentation_kind || "item"} is-summary-visible`;
+    card.innerHTML = `${itemArtMarkup(reward.item) || `<img src="${escapeHtml(versionedAssetUrl(reward.icon || "/static/img/ui/box.svg"))}" alt="">`}<strong>${escapeHtml(reward.label || "Награда")}</strong><span>${escapeHtml(rewardTierLabel(reward))}</span>`;
+    return card;
+  }
+
+  function finish(finalized) {
+    progress.hidden = true;
+    chestButton.hidden = true;
+    stage.className = "lootbox-reward-stage lootbox-reward-summary";
+    if (finalized.rewards.length === 1) stage.classList.add("is-one");
+    else if (finalized.rewards.length === 3) stage.classList.add("is-three");
+    stage.replaceChildren(...finalized.rewards.map(rewardCard));
+    hint.textContent = "Все награды выбраны";
+    done.hidden = false;
+    try { sessionStorage.removeItem(pendingLootboxKey()); } catch (_) {}
+    _updateSections(["inventory", "balance"]);
+    kovboxSound.play("quick", KOVBOX_OPENING_MS.quick / 1000);
+  }
+
+  const renderGroup = () => {
+    const group = result.choice_groups[index];
+    progressValue.textContent = String(result.choice_groups.length - index);
+    hint.textContent = "Выберите одну из двух наград";
+    stage.innerHTML = group.options.map((option, optionIndex) => `
+      <button class="mega-choice-card" type="button" data-choice="${optionIndex}">
+        <img src="${escapeHtml(option.icon || "/static/img/ui/box.svg")}" alt=""/>
+        <strong>${escapeHtml(option.label || "Награда")}</strong>
+        <span>${escapeHtml(option.rarity || "Обычный")}</span>
+      </button>`).join("");
+    stage.querySelectorAll(".mega-choice-card").forEach((card) => {
+      card.addEventListener("click", async () => {
+        if (locked) return;
+        locked = true;
+        const choice = Number(card.dataset.choice);
+        choices.push(choice);
+        card.classList.add("is-selected");
+        kovboxSound.play(Math.min(index + 1, 3));
+        await new Promise((resolve) => setTimeout(resolve, 360));
+        index += 1;
+        if (index < result.choice_groups.length) {
+          locked = false;
+          renderGroup();
+          return;
+        }
+        try {
+          const finalized = await post("/api/profile/inventory/choose-lootbox", {
+            opening_id: result.opening_id,
+            request_id: result.request_id,
+            choices,
+          });
+          finish(finalized);
+        } catch (error) {
+          locked = false;
+          // Stock may have changed while the player was choosing. Restart the
+          // sequence so any earlier unavailable option can be replaced too.
+          index = 0;
+          choices.length = 0;
+          renderGroup();
+          window.kov.toast(error.message);
+        }
+      });
+    });
+  };
+  chestButton.addEventListener("click", () => {
+    if (locked || opened) return;
+    opened = true;
+    locked = true;
+    kovboxSound.play("quick");
+    chestButton.classList.add("is-bumping");
+    setTimeout(() => {
+      chestImage.src = result.pool?.open_image_url || result.pool?.image_url || "/static/img/ui/box.svg";
+    }, 220);
+    const startChoices = () => {
+      if (!locked) return;
+      locked = false;
+      renderGroup();
+    };
+    setTimeout(startChoices, KOVBOX_OPENING_MS.quick);
+  });
+  done.addEventListener("click", () => {
+    overlay.classList.add("is-closing");
+    setTimeout(() => overlay.remove(), 180);
+  });
+  requestAnimationFrame(() => chestButton.click());
+}
+
+function showLootboxChest(result, pose) {
+  if (!result?.pool || !Array.isArray(result.rewards) || !result.rewards.length) {
+    window.kov.toast("Не удалось показать награду ковбокса");
+    return;
+  }
+
+  prepareKovboxSounds();
+  const theme = kovboxSoundTheme(result.pool.code);
+  presentKovbox(result, {
+    pose,
+    fallbackImage: versionedAssetUrl(result.pool.image_url || "/static/img/ui/box.svg"),
+    reduceMotion: getSettings().reduceMotion,
+    rewardTier: rewardTierLabel,
+    rewardArt: (reward) => reward.item?.skin_slot && isLegendaryKovboxReward(reward)
+      ? skinRewardArt(reward.item)
+      : "",
+    sound: (cue, offset, step) => kovboxSound.play(cue, offset, step, theme),
+    notifyClaim() {
+      try { sessionStorage.removeItem(pendingLootboxKey()); } catch (_) {}
+      _updateSections(["inventory", "balance"]);
+    },
+  });
+}
