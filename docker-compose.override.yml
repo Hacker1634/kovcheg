@@ -1,6 +1,6 @@
 services:
   kovcheg:
-    image: "kovcheg-winter:entry-r104"
+    image: "kovcheg-winter:beta-casino-94"
     environment:
       HF_HUB_OFFLINE: "1"
       KOVCHEG_BETA: "1"

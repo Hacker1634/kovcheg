@@ -2,7 +2,7 @@
 from itertools import product
 from math import prod
 
-from app.casino_math import RTP_PERCENT
+from app.casino_math import BETA_RTP_PERCENT, RTP_PERCENT
 
 STRIPS = tuple(tuple(strip) for strip in (
     "CLCGCLDGCLGS",
@@ -73,16 +73,22 @@ TRIPLE_TICKETS = EXTRA_TOTAL // 6
 DOUBLE_TICKETS = EXTRA_TOTAL - 2 * TRIPLE_TICKETS
 
 
-def spin(rng):
+BETA_EXTRA_TOTAL = BETA_RTP_PERCENT * TOTAL_STOPS - BASE_TOTAL
+BETA_TRIPLE_TICKETS = BETA_EXTRA_TOTAL // 6
+BETA_DOUBLE_TICKETS = BETA_EXTRA_TOTAL - 2 * BETA_TRIPLE_TICKETS
+
+
+def spin(rng, *, preview=False):
     grid = [rng.choice(windows) for windows in WINDOWS]
     wins = wins_for_grid(grid)
     base = sum(win["percent"] for win in wins)
     multiplier = 1
     if base:
+        triples, doubles = (BETA_TRIPLE_TICKETS, BETA_DOUBLE_TICKETS) if preview else (TRIPLE_TICKETS, DOUBLE_TICKETS)
         ticket = rng.randrange(BASE_TOTAL)
-        if ticket < TRIPLE_TICKETS:
+        if ticket < triples:
             multiplier = 3
-        elif ticket < TRIPLE_TICKETS + DOUBLE_TICKETS:
+        elif ticket < triples + doubles:
             multiplier = 2
     return {
         "grid": grid,

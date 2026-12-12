@@ -259,6 +259,8 @@ def _rocket_crash_point() -> float:
 
 
 def _new_rocket_outcome() -> dict:
+    if beta.enabled():
+        return casino_math.beta_rocket_outcome(SYSTEM_RANDOM)
     return casino_math.rocket_outcome(_rocket_crash_point())
 
 
@@ -404,10 +406,12 @@ def _paid_spin(db: Session, user: models.User, account: models.CasinoWallet, *,
         cash_before = account.cash
         cash_used, bonus_used = casino_wallet.spend(account, amount, use_bonus=game == "slots")
         if game == "slots":
-            outcome = casino_slots.spin(SYSTEM_RANDOM)
+            outcome = (casino_slots.spin(SYSTEM_RANDOM, preview=True) if beta.enabled()
+                       else casino_slots.spin(SYSTEM_RANDOM))
             payout = casino_math.pay_percent(amount, outcome["payout_percent"], SYSTEM_RANDOM)
         else:
-            payout, index = _weighted_basis_points(ROULETTE_PAYOUTS)
+            table = casino_math.BETA_ROULETTE_PAYOUTS if beta.enabled() else ROULETTE_PAYOUTS
+            payout, index = _weighted_basis_points(table)
             outcome = {"index": index, "payout_percent": payout,
                        "jackpot": payout == casino_math.ROULETTE_JACKPOT}
         casino_wallet.credit(account, payout)
@@ -471,16 +475,19 @@ def casino_start(
     outcome: dict = {}
     payout = 0
     if game == "riskwheel":
-        payout_percent, index = _weighted_percent(RISKWHEEL_PAYOUTS)
+        table = casino_math.BETA_RISKWHEEL_PAYOUTS if beta.enabled() else RISKWHEEL_PAYOUTS
+        payout_percent, index = _weighted_percent(table)
         payout = casino_math.pay_percent(amount, payout_percent, SYSTEM_RANDOM)
         outcome = {"payout_percent": payout_percent, "index": index}
     elif game == "dice":
         if choice not in casino_math.DICE_CHOICES:
             raise HTTPException(status_code=400, detail="Выберите прогноз для кубика")
-        outcome = casino_math.roll_dice(choice, SYSTEM_RANDOM)
+        rtp = casino_math.BETA_RTP_PERCENT if beta.enabled() else CASINO_RTP_PERCENT
+        outcome = casino_math.roll_dice(choice, SYSTEM_RANDOM, rtp=rtp)
         payout = casino_math.pay_percent(amount, outcome["payout_percent"], SYSTEM_RANDOM)
     elif game == "vault":
-        outcome = casino_math.open_vault(choice, amount, SYSTEM_RANDOM)
+        payouts = casino_math.BETA_VAULT_PAYOUTS if beta.enabled() else VAULT_PAYOUTS
+        outcome = casino_math.open_vault(choice, amount, SYSTEM_RANDOM, payouts=payouts)
         payout = outcome["offer"]
     else:
         outcome = _new_rocket_outcome()
