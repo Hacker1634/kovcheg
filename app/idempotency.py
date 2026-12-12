@@ -25,6 +25,10 @@ KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 MAX_STORED_RESPONSE_BYTES = 512 * 1024
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 OMAR_TELEGRAM_ID = 849162365
+TRANSACTIONAL_RECEIPTS = frozenset({
+    "/api/profile/inventory/open-lootbox",
+    "/api/profile/inventory/assemble-sweet-gift",
+})
 
 
 def _economy_is_frozen() -> bool:
@@ -238,6 +242,12 @@ async def protect_game_mutation(request: Request, call_next):
             status_code=400,
             content={"detail": "Для игровой операции требуется корректный X-Idempotency-Key"},
         )
+    # These endpoints commit their own request receipt atomically with the
+    # inventory. The receipt can replay a success even if the proxy disconnects
+    # after the commit and before the middleware could store the response.
+    if request.method == "POST" and request.url.path.rstrip("/") in TRANSACTIONAL_RECEIPTS:
+        return await call_next(request)
+
     auth_scope = (
         request.headers.get("X-Telegram-Init-Data")
         or request.cookies.get(WEB_SESSION_COOKIE)
