@@ -7,6 +7,7 @@ MESSAGE = "Бета-версия. Это действие пока недост�
 CASINO_START = 10_000
 GUEST_COOKIE = "kovcheg_beta"
 TOKEN_CODE = "beta_token"
+TOKEN_LIMIT = 1500
 TOKEN_ICON = "/static/releases/winter-2026-r89/media/kovboxes/beta-token-still.webp"
 PREVIEW_BOXES = (
     "lootbox_winter-seasonal", "lootbox_winter-ice", "lootbox_seasonal",

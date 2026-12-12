@@ -51,11 +51,15 @@ def read_progress(db: Session, user_id: int) -> models.BetaProgress:
     return state
 
 
+def token_balance(state: models.BetaProgress) -> int:
+    return min(beta.TOKEN_LIMIT, max(0, state.quantities.get(beta.TOKEN_CODE, 0)))
+
+
 def visible_quantities(state: models.BetaProgress) -> dict[str, int]:
     # Earlier beta releases consumed these samples. Always project their
     # current infinite supply, preserving the player's earned token balance.
     quantities = {code: state.quantities.get(code, 1) for code in PREVIEW_WARDROBE}
-    token_count = state.quantities.get(beta.TOKEN_CODE, 0)
+    token_count = token_balance(state)
     if token_count > 0:
         quantities[beta.TOKEN_CODE] = token_count
     return {**DEMO_ITEMS, **quantities}
