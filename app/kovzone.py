@@ -13,6 +13,7 @@ from app.kovzone_world import (
 )
 
 DT = .05
+MAX_HP = 200
 FLIGHT = 22.0
 MODES = {"solo": {"label": "Соло", "slots": 12}, "duo": {"label": "Дуэты", "slots": 4}}
 WEAPONS = {
@@ -63,11 +64,12 @@ class Buggy:
     y: float
     angle: float = 0
     speed: float = 0
+    steering: float = 0
     seats: list[str] = field(default_factory=list)
 
     def data(self):
         return [self.id,round(self.x,2),round(self.y,2),round(self.z,2),round(self.angle,3),
-                round(self.speed,1),len(self.seats),self.seats.copy()]
+                round(self.speed,1),len(self.seats),self.seats.copy(),round(self.steering,3)]
 
 
 @dataclass(slots=True)
@@ -86,7 +88,7 @@ class Player:
     yaw: float = pi / 2
     pitch: float = 0.0
     stage: str = "plane"
-    hp: float = 100.0
+    hp: float = MAX_HP
     armor: float = 0.0
     armor_max: int = 0
     med: int = 0
@@ -120,6 +122,8 @@ class Player:
     target: tuple[float,float] | None = None
     reaction: float = 0.0
     current_target: str | None = None
+    focus_since: float = 0
+    rest_until: float = 0
     jump_time: float = 0.0
     exit_time: float = 0.0
     wants_canopy: bool = False
@@ -134,7 +138,7 @@ class Player:
             "id":self.id,"name":self.name,"team":self.team,"bot":self.bot,"stage":self.stage,
             "x":round(self.x,3),"z":round(self.z,3),"y":round(self.y,3),"yaw":round(self.yaw,3),
             "pitch":round(self.pitch,3),"vx":round(self.vx,3),"vz":round(self.vz,3),"vy":round(self.vy,3),
-            "hp":max(0,round(self.hp)),"armor":round(self.armor),"weapon":self.gun.code if self.gun else "",
+            "maxHp":MAX_HP,"hp":max(1 if self.hp>0 else 0,round(self.hp)),"armor":round(self.armor),"weapon":self.gun.code if self.gun else "",
             "car":self.vehicle,"knock":round(self.knock,1),"kills":self.kills,"place":self.place,
             "healing":round(self.healing,2),"helping":self.helping,"loading":round(self.reload,2),"connected":self.connected,"wardrobe":self.wardrobe,
         }
@@ -402,6 +406,7 @@ class Match:
             y=surface(x,z,car.y)
             if (max(radius*abs(cos(theta-car.angle))-1.4,radius*abs(sin(theta-car.angle))-2.13)>0 and max(abs(x),abs(z))<LIMIT-.5 and not blocked(x,z,y)
                     and obstruction((car.x,car.y+.9,car.z),(x-car.x,y-car.y,z-car.z))>=.999
+                    and all(c is car or car_clearance(c,x,z)>.05 for c in self.vehicles.values())
                     and all(o is p or o.stage!="ground" or hypot(x-o.x,z-o.z)>.72 for o in self.players.values())):
                 p.x,p.z,p.y=x,z,y
                 break
@@ -410,7 +415,7 @@ class Match:
         p.vx=p.vz=p.vy=0
         if p.id in car.seats:
             car.seats.remove(p.id)
-        if not car.seats: car.speed=0
+        if not car.seats: car.speed=car.steering=0
         p.vehicle=-1
         self.emit("dismount",p)
 
@@ -469,11 +474,17 @@ class Match:
     def tick_buggy(self,p):
         car=self.vehicles[p.vehicle]
         if car.seats[0]==p.id:
+            throttle=clamp(p.mz,-1,1)
             steer=clamp(p.mx,-1,1)
-            target=p.mz*(17 if p.mz>=0 else 6)
-            car.speed+=(target-car.speed)*(.094 if abs(target) else .073)
+            car.steering+=(steer-car.steering)*(.26 if abs(steer)>.1 else .42)
+            target=throttle*(17 if throttle>=0 else 6)
+            braking=target*car.speed<0
+            limit=DT*(22 if braking else 7 if not throttle else 11)
+            car.speed+=clamp(target-car.speed,-limit,limit)
+            if abs(car.speed)<.04: car.speed=0
             old_angle=car.angle
-            car.angle+=steer * max(.30,min(1.5,abs(car.speed)*.115)) * DT * (1 if car.speed>=0 else -1)
+            yaw_rate=clamp(car.speed*.31,-1.62,1.62)
+            car.angle+=car.steering*yaw_rate*DT
             dx,dz=sin(car.angle)*car.speed*DT,-cos(car.angle)*car.speed*DT
             x,z=car.x,car.z
             slices=1+int(hypot(dx,dz)/.18)
@@ -493,9 +504,10 @@ class Match:
             if hypot(x-car.x,z-car.z)<hypot(dx,dz)*.42:
                 if abs(car.speed)>4:
                     self.emit("bump",p)
-                car.speed*=.26
+                car.speed=0
             car.x,car.z,car.y=x,z,terrain(x,z)
-        side=-.42 if car.seats[0]==p.id else .47
+        side=-.42 if car.seats[0]==p.id else .42
+        p.yaw=car.angle
         p.x,p.z,p.y=car.x+cos(car.angle)*side,car.z+sin(car.angle)*side,car.y+.14
         p.vx,p.vz=sin(car.angle)*car.speed,-cos(car.angle)*car.speed
 
@@ -671,12 +683,13 @@ class Match:
         if gun and "reload" in actions and not p.reload and p.ammo and gun.clip<WEAPONS[gun.code]["clip"]:
             p.reload=WEAPONS[gun.code]["reload"]
             self.emit("reload",p)
-        if "heal" in actions and p.med and p.hp<100 and not p.healing:
+        if "heal" in actions and p.med and p.hp<MAX_HP and not p.healing:
             p.med-=1
             p.healing=2.65
             self.emit("med",p)
         if p.fire:
-            self.shoot(p)
+            if not p.bot or (p.current_target in self.players and self.can_see(p,self.players[p.current_target])):
+                self.shoot(p)
 
     def update_zone(self):
         last=self.circles[-1]
@@ -694,6 +707,22 @@ class Match:
         self.zone=(xx,zz,r)
         self.zone_clock=max(0,self.last_surge-self.time)
         self.zone_dps=last[-1]+7
+
+    @staticmethod
+    def can_see(p,o):
+        if o.stage!="ground" or o.team==p.team:return False
+        dx,dz=o.x-p.x,o.z-p.z
+        distance=hypot(dx,dz)
+        if distance>30 or (distance>3 and dx*sin(p.yaw)-dz*cos(p.yaw)<distance*.28):
+            return False
+        y=p.y+1.48
+        dy=o.y+(.46 if o.knock else 1.32)-y
+        if obstruction((p.x,y,p.z),(dx,dy,dz))<1:return False
+        steps=int(distance/.85)+1
+        for i in range(1,steps):
+            t=i/steps
+            if terrain(p.x+dx*t,p.z+dz*t)>y+dy*t:return False
+        return True
 
     def ai(self,p):
         if p.stage=="plane":
@@ -744,15 +773,19 @@ class Match:
                     p.moves.add("interact")
                 p.mx=p.mz=0
                 return
-            candidates=[o for o in self.players.values() if o.team!=p.team and o.stage=="ground" and near(p,o)<34]
-            visible=next((o for o in sorted(candidates,key=lambda o:near(p,o))
-                          if obstruction((p.x,p.y+1.46,p.z),(o.x-p.x,o.y-p.y,o.z-p.z))>=.985),None)
+            if p.current_target and self.time-p.focus_since>6:
+                p.rest_until=self.time+self.rng.uniform(1.1,2.1)
+            visible=None
+            if self.time>=p.rest_until:
+                candidates=sorted(self.players.values(),key=lambda o:near(p,o)+(4 if o.knock else 0))
+                visible=next((o for o in candidates if self.can_see(p,o)),None)
             if visible and visible.id!=p.current_target:
-                p.reaction=self.time+self.rng.uniform(.32,.68)
+                p.focus_since=self.time
+                p.reaction=self.time+self.rng.uniform(.39,.76)
             p.current_target=visible.id if visible else None
             if p.ammo and p.gun and p.gun.clip<=2:
                 p.moves.add("reload")
-            if p.med and p.hp<54:
+            if p.med and p.hp<MAX_HP*.54:
                 p.moves.add("heal")
             z_x,z_z,r=self.zone
             ring=hypot(p.x-z_x,p.z-z_z)>=r-5
@@ -763,7 +796,8 @@ class Match:
             elif ring or self.time>FLIGHT+92 and r<45:
                 end=(self.next_zone[0]+self.rng.uniform(-4,4),self.next_zone[1]+self.rng.uniform(-4,4))
             elif visible is not None and p.gun:
-                end=(visible.x+self.rng.uniform(-4,4),visible.z+self.rng.uniform(-4,4))
+                # Choose a local position instead of tracking a remote player.
+                end=(p.x+self.rng.uniform(-3,3),p.z+self.rng.uniform(-3,3))
 
             else:
                 desired=[d for d in self.drops.values() if (d.kind in WEAPONS and not p.gun)
@@ -777,6 +811,11 @@ class Match:
                     end=(z_x+self.rng.uniform(-r*.37,r*.37),z_z+self.rng.uniform(-r*.37,r*.37))
             self.set_bot_course(p,end)
         target=self.players.get(p.current_target)
+        if target and not self.can_see(p,target):
+            p.current_target=None
+            target=None
+            p.route.clear()
+            p.route_goal=None
         usable=self.nearest(p) if self.tick%4==0 else None
         if usable and usable[0]=="supply":
             drop=self.drops[usable[1]]
@@ -798,7 +837,7 @@ class Match:
         p.pitch=0
         if self.time>=p.bypass_until and hypot(p.x-self.zone[0],p.z-self.zone[1])<self.zone[2] and target is not None and p.gun and target.stage=="ground" and self.time>=p.reaction:
             distance=near(p,target)
-            if distance<30 and obstruction((p.x,p.y+1.48,p.z),(target.x-p.x,target.y-p.y,target.z-p.z))>.989:
+            if distance<30:
                 p.yaw=atan2(target.x-p.x,p.z-target.z)+self.rng.uniform(-.046,.046)
                 p.pitch=atan2(target.y-p.y-(.98 if target.knock else .16),distance)
                 p.mz=.18 if distance>9 else -.13
@@ -852,7 +891,7 @@ class Match:
             if p.healing:
                 p.healing=max(0,p.healing-DT)
                 if not p.healing:
-                    p.hp=min(100,p.hp+43)
+                    p.hp=min(MAX_HP,p.hp+43)
                     self.emit("healed",p)
             self.ground(p,actions)
             dist=hypot(p.x-self.zone[0],p.z-self.zone[1])

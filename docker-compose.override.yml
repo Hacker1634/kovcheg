@@ -1,6 +1,6 @@
 services:
   kovcheg:
-    image: "kovcheg-winter:island-r113"
+    image: "kovcheg-winter:ready-r114"
     environment:
       HF_HUB_OFFLINE: "1"
       KOVCHEG_BETA: "1"

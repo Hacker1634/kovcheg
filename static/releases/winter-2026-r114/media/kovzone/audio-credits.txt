@@ -1,0 +1,5 @@
+KOVZONE sound effects (CC0)
+Free Firearm Sound Library: A_34P, D_24P, S_11P, E_25P. Edited and mixed to mono.
+https://github.com/petroulacl/fps-asset-kit/tree/a19b7458a593598211c95ec46ef4eb4b6d1f94d7/sfx
+Racing car engine sound loops: loop_0, loop_2_0, loop_5_0. Resampled to mono.
+https://github.com/yashimosh/border-run/blob/main/CREDITS.md

@@ -122,6 +122,9 @@ def test_duo_knock_revive_and_victory_without_friendly_fire():
     p=ground_player(game,"p0",-84,78)
     mate=ground_player(game,"p2",-84.6,78)
     enemy=ground_player(game,"p1",-87,78)
+    assert p.hp==200
+    game.hurt(p,110,enemy)
+    assert p.hp==90 and not p.knock
     game.hurt(p,110,enemy)
     assert p.hp==0 and p.knock>0
     game.interact(mate)
@@ -164,7 +167,6 @@ def test_two_clients_room_and_shared_flight_state(monkeypatch):
         return models.User(id=n,telegram_id=123400+n,first_name=f"Player {n}")
 
     app.dependency_overrides[current_user]=user
-    app.dependency_overrides[kovzone.require_admin]=user  # Private preview, synthetic members only
     app.dependency_overrides[kovzone.get_db]=lambda:None
     monkeypatch.setattr(kovzone,"character_wardrobe",lambda db,uid:{"cape":"wardrobe_cape_k"} if uid==1 else {})
     base="/api/arcade/kovzone"
@@ -235,3 +237,55 @@ def test_flight_routes_have_varied_headings_and_land_endpoints():
         game.time = FLIGHT
         assert game.plane_position()[:2] == pytest.approx((a,b))
     assert len(directions)==4
+
+
+def test_sprint_jump_keeps_direction_and_heal_above_half():
+    game=make_match()
+    p=ground_player(game,x=-24,z=22)
+    for i in range(10):
+        control(game,p,actions=["hop"] if i==3 else [],x=1,run=True)
+        game.advance()
+        if i==3:
+            assert p.vy>0 and p.vx>7
+    assert p.x>-21 and p.y>terrain(p.x,p.z)+.1
+    p.med,p.hp=1,181
+    control(game,p,["heal"])
+    advance(game,3)
+    assert p.hp==200 and p.med==0
+
+
+def test_bot_loses_sight_behind_wall():
+    g=make_match()
+    b=BUILDINGS[0]
+    x=b.x+b.w*.45
+    a=ground_player(g,"p0",x,b.z+b.d/2+1)
+    o=ground_player(g,"p1",x,b.z+b.d/2-1)
+    a.yaw=0
+    assert not g.can_see(a,o)
+    a.current_target=o.id
+    a.ai_at=g.time+2
+    g.ai(a)
+    assert a.current_target is None and not a.fire
+    a.x=o.x=b.x+b.door*.24
+    assert g.can_see(a,o)
+    o.team=a.team
+    assert not g.can_see(a,o)
+
+
+def test_buggy_no_spin_at_rest_reverse_and_braking():
+    game=make_match()
+    car=game.vehicles[0]
+    p=ground_player(game,x=car.x+.65,z=car.z)
+    game.drops.clear()
+    game.interact(p)
+    yaw=car.angle
+    p.mx=1
+    game.tick_buggy(p)
+    assert car.angle==yaw
+    p.mx=0
+    p.mz=-1
+    for _ in range(8): game.tick_buggy(p)
+    assert car.speed<0 and p.yaw==car.angle
+    p.mz=1
+    for _ in range(10): game.tick_buggy(p)
+    assert car.speed>0
