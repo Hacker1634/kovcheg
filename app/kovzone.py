@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from functools import lru_cache
 from heapq import heappop, heappush
 from math import atan2, cos, hypot, pi, sin
 from random import Random
 
 from app.kovzone_world import (
-    Block, BUILDINGS, CARS, LIMIT, POI, blocked, block_ray, clamp, moving, obstruction, surface, terrain,
+    Block, BUILDINGS, HOUSES, CARS, LIMIT, POI, blocked, block_ray, clamp, moving, obstruction, overhead, surface, terrain,
 )
 
 DT = .05
@@ -66,7 +67,7 @@ class Buggy:
 
     def data(self):
         return [self.id,round(self.x,2),round(self.y,2),round(self.z,2),round(self.angle,3),
-                round(self.speed,1),len(self.seats)]
+                round(self.speed,1),len(self.seats),self.seats.copy()]
 
 
 @dataclass(slots=True)
@@ -110,6 +111,11 @@ class Player:
     aim: bool = False
     moves: set[str] = field(default_factory=set)
     route: list[tuple[float,float]] = field(default_factory=list)
+    route_goal: tuple[float,float] | None = None
+    stuck: float = 0
+    bypass_until: float = 0
+    last_progress: tuple[float,float] | None = None
+    helping: bool = False
     ai_at: float = 0.0
     target: tuple[float,float] | None = None
     reaction: float = 0.0
@@ -130,15 +136,43 @@ class Player:
             "pitch":round(self.pitch,3),"vx":round(self.vx,3),"vz":round(self.vz,3),"vy":round(self.vy,3),
             "hp":max(0,round(self.hp)),"armor":round(self.armor),"weapon":self.gun.code if self.gun else "",
             "car":self.vehicle,"knock":round(self.knock,1),"kills":self.kills,"place":self.place,
-            "connected":self.connected,"wardrobe":self.wardrobe,
+            "healing":round(self.healing,2),"helping":self.helping,"loading":round(self.reload,2),"connected":self.connected,"wardrobe":self.wardrobe,
         }
 
 
-def path_to(start,end):
+def walkable(a,b):
+    dx,dz=b[0]-a[0],b[1]-a[1]
+    count=int(hypot(dx,dz)/.33)+1
+    for i in range(1,count+1):
+        x,z=a[0]+dx*i/count,a[1]+dz*i/count
+        if blocked(x,z,terrain(x,z),.38): return False
+    return True
+
+
+@lru_cache(maxsize=48000)
+def grid_edge(a,b):
+    return walkable(a,b)
+
+
+def car_clearance(car,x,z):
+    dx,dz=x-car.x,z-car.z
+    c,s=cos(car.angle),sin(car.angle)
+    return max(abs(dx*c+dz*s)-1.4,abs(dz*c-dx*s)-2.13)
+
+
+def path_to(start,end,cars=()):
     """Find a short detour around walls, through the same openings players use."""
-    size = 1.25
+    size = 1.0
+    occupied=set()
+    for car in cars:
+        for i in range(round(car.x)-3,round(car.x)+4):
+            for j in range(round(car.z)-3,round(car.z)+4):
+                if car_clearance(car,i,j)<.24: occupied.add((i,j))
     start_grid=tuple(round(v/size) for v in start)
     target=tuple(round(v/size) for v in end)
+    if blocked(*start_grid,terrain(*start_grid),.38):
+        choices=[(start_grid[0]+a,start_grid[1]+b) for a in range(-1,2) for b in range(-1,2)]
+        start_grid=min((q for q in choices if walkable(start,q)),key=lambda q:hypot(q[0]-start[0],q[1]-start[1]),default=start_grid)
     front=[(0,0,start_grid)]
     from_cell={start_grid:None}
     closest=start_grid
@@ -151,10 +185,9 @@ def path_to(start,end):
         for u,v in ((1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,1),(1,-1),(-1,-1)):
             nxt=(cell[0]+u,cell[1]+v)
             x,z=nxt[0]*size,nxt[1]*size
-            if nxt in from_cell or max(abs(x),abs(z))>LIMIT-1:
+            if nxt in from_cell or nxt in occupied or max(abs(x),abs(z))>LIMIT-1:
                 continue
-            y=terrain(x,z)
-            if blocked(x,z,y) or blocked((x+cell[0]*size)/2,(z+cell[1]*size)/2,y):
+            if not grid_edge(cell,nxt):
                 continue
             from_cell[nxt]=cell
             new_cost=cost+(1.4 if u*v else 1)
@@ -163,7 +196,12 @@ def path_to(start,end):
     while from_cell[closest] is not None:
         steps.append((closest[0]*size,closest[1]*size))
         closest=from_cell[closest]
-    return steps[::-1]
+    reached=bool(steps and steps[0]==target)
+    route=steps[::-1]
+    if route and not walkable(start,route[0]):
+        route.insert(0,start_grid)
+    if reached and walkable(target,end): route.append(end)
+    return route
 
 
 class Match:
@@ -222,8 +260,19 @@ class Match:
         return a+(c-a)*t,b+(d-b)*t,38.,atan2(c-a,b-d)
 
     def add_drop(self, kind, x, z, charges=0, height=None):
+        y=surface(x,z,terrain(x,z) if height is None else height)
+        if height is not None and height>y+2 and not blocked(x,z,height,.2):
+            y=height
+        if blocked(x,z,y,.21):
+            for i in range(1,65):
+                radius=.39*(1+(i-1)//8)
+                tx,tz=x+radius*cos(i*pi/4),z+radius*sin(i*pi/4)
+                ty=surface(tx,tz,y)
+                if not blocked(tx,tz,ty,.21):
+                    x,z,y=tx,tz,ty
+                    break
         self.drop_id+=1
-        self.drops[self.drop_id]=Drop(self.drop_id,kind,x,z,terrain(x,z) if height is None else height,charges)
+        self.drops[self.drop_id]=Drop(self.drop_id,kind,x,z,y,charges)
 
     def load_supplies(self):
         types=list(WEAPONS)
@@ -300,12 +349,12 @@ class Match:
             p.vy=max(-12.5,p.vy-16*DT)
         else:
             p.vy=max(-3.15,min(-2.5,p.vy+5.5*DT))
-        if p.y < 8:
+        if p.y < 14:
             p.x,p.z=moving(p.x,p.z,p.y,p.vx*DT,p.vz*DT,.28)
         else:
             p.x=clamp(p.x+p.vx*DT,-LIMIT+.45,LIMIT-.45)
             p.z=clamp(p.z+p.vz*DT,-LIMIT+.45,LIMIT-.45)
-        floor=surface(p.x,p.z,p.y+1)
+        floor=surface(p.x,p.z,p.y)
         p.y+=p.vy*DT
         if p.y<=floor:
             p.y=floor
@@ -325,7 +374,7 @@ class Match:
                         return "revive",mate.id
         best=(2.6,None)
         for car in self.vehicles.values():
-            if len(car.seats)<2 and abs(car.y-p.y)<1.6 and near(p,car)<best[0]:
+            if (not car.seats or self.players[car.seats[0]].team==p.team) and len(car.seats)<2 and abs(car.y-p.y)<1.6 and near(p,car)<best[0]:
                 delta=(car.x-p.x,car.y-p.y,car.z-p.z)
                 if obstruction((p.x,p.y+.85,p.z),delta)>=.96:
                     best=near(p,car),("car",car.id)
@@ -342,14 +391,22 @@ class Match:
         if car is None:
             p.vehicle=-1
             return
-        for theta in (car.angle+pi/2,car.angle-pi/2,car.angle+pi,car.angle):
-            x,z=car.x+2*cos(theta),car.z+2*sin(theta)
-            y=terrain(x,z)
-            if max(abs(x),abs(z))<LIMIT-.5 and not blocked(x,z,y):
+        for i in range(32):
+            theta=car.angle+(i%2)*pi+(i//2%8)*pi/8
+            radius=1.65+abs(sin(theta-car.angle))*.8+(i//16)*.55
+            x,z=car.x+radius*cos(theta),car.z+radius*sin(theta)
+            y=surface(x,z,car.y)
+            if (max(radius*abs(cos(theta-car.angle))-1.4,radius*abs(sin(theta-car.angle))-2.13)>0 and max(abs(x),abs(z))<LIMIT-.5 and not blocked(x,z,y)
+                    and obstruction((car.x,car.y+.9,car.z),(x-car.x,y-car.y,z-car.z))>=.999
+                    and all(o is p or o.stage!="ground" or hypot(x-o.x,z-o.z)>.72 for o in self.players.values())):
                 p.x,p.z,p.y=x,z,y
                 break
+        else:
+            if p.hp>0: return
+        p.vx=p.vz=p.vy=0
         if p.id in car.seats:
             car.seats.remove(p.id)
+        if not car.seats: car.speed=0
         p.vehicle=-1
         self.emit("dismount",p)
 
@@ -411,9 +468,24 @@ class Match:
             steer=clamp(p.mx,-1,1)
             target=p.mz*(17 if p.mz>=0 else 6)
             car.speed+=(target-car.speed)*(.094 if abs(target) else .073)
+            old_angle=car.angle
             car.angle+=steer * max(.30,min(1.5,abs(car.speed)*.115)) * DT * (1 if car.speed>=0 else -1)
             dx,dz=sin(car.angle)*car.speed*DT,-cos(car.angle)*car.speed*DT
-            x,z=moving(car.x,car.z,car.y,dx,dz,1.04)
+            x,z=car.x,car.z
+            slices=1+int(hypot(dx,dz)/.18)
+            for _ in range(slices):
+                tx,tz=x+dx/slices,z+dz/slices
+                if (any(other is not car and hypot(other.x-tx,other.z-tz)<3.05 for other in self.vehicles.values())
+                        or any(o.stage=="ground" and o.vehicle<0 and abs(o.y-car.y)<1.9
+                               and hypot(o.x-tx,o.z-tz)<2.05 and hypot(o.x-tx,o.z-tz)<near(o,car)
+                               for o in self.players.values())):
+                    car.angle=old_angle
+                    break
+                if any(blocked(tx+sin(car.angle)*k,tz-cos(car.angle)*k,terrain(tx,tz),1.10)
+                       for k in (-.96,0,.96)) or max(abs(tx),abs(tz))>LIMIT-2.1:
+                    if (x,z)==(car.x,car.z): car.angle=old_angle
+                    break
+                x,z=tx,tz
             if hypot(x-car.x,z-car.z)<hypot(dx,dz)*.42:
                 if abs(car.speed)>4:
                     self.emit("bump",p)
@@ -527,7 +599,7 @@ class Match:
         if p.knock:
             p.knock-=DT
             reviver=self.players.get(p.current_target) if p.stand>0 else None
-            if reviver is not None and reviver.hp>0 and near(p,reviver)<2.2 and not reviver.knock:
+            if reviver is not None and reviver.hp>0 and near(p,reviver)<2.2 and not reviver.knock and reviver.stage=="ground" and reviver.vehicle<0 and abs(reviver.y-p.y)<1.6 and obstruction((p.x,p.y+.65,p.z),(reviver.x-p.x,reviver.y-p.y,reviver.z-p.z))>=.96:
                 p.stand-=DT
                 if p.stand<=0:
                     p.knock=0
@@ -545,7 +617,7 @@ class Match:
                 self.leave_buggy(p)
             else:
                 self.tick_buggy(p)
-                return
+            return
         if "interact" in actions:
             self.interact(p)
             if p.vehicle>=0:
@@ -563,15 +635,26 @@ class Match:
         p.vz=base_speed*(sin(p.yaw)*mx-cos(p.yaw)*mz)
         if p.knock and p.stand:
             p.vx=p.vz=0
-        old_y=p.y
+        old_x,old_z,old_y=p.x,p.z,p.y
         p.x,p.z=moving(p.x,p.z,p.y,p.vx*DT,p.vz*DT)
+        for car in self.vehicles.values():
+            if abs(p.y-car.y)>1.85 or near(p,car)>2.6: continue
+            limit=min(0,car_clearance(car,old_x,old_z))
+            if car_clearance(car,p.x,p.z)<limit:
+                if car_clearance(car,p.x,old_z)>=limit: p.z=old_z
+                elif car_clearance(car,old_x,p.z)>=limit: p.x=old_x
+                else: p.x,p.z=old_x,old_z
+        p.vx,p.vz=(p.x-old_x)/DT,(p.z-old_z)/DT
         floor=surface(p.x,p.z,old_y)
         if p.vy>=0 and "hop" in actions and p.y<=floor+.09 and not p.healing:
             p.vy=4.7
             self.emit("hop",p)
         p.vy=max(-15,p.vy-14*DT)
         p.y+=p.vy*DT
-        if p.y<=floor or (floor>p.y and floor-old_y<.34):
+        if p.vy>0:
+            limit=overhead(p.x,p.z,old_y)
+            if p.y>limit: p.y,p.vy=limit,0
+        if p.y<=floor:
             p.y,p.vy=floor,0
         if p.knock:
             return
@@ -627,18 +710,41 @@ class Match:
             p.mx,p.mz=0,0
             return
         p.fire=False
+        if p.helping:
+            p.mx=p.mz=0
+            return
         if self.time>=p.ai_at:
-            p.ai_at=self.time+self.rng.uniform(.85,1.35)
+            p.ai_at=self.time+self.rng.uniform(.42,.73)
+            if p.last_progress and not p.healing and hypot(p.x-p.last_progress[0],p.z-p.last_progress[1])<.19:
+                p.stuck+=1
+                p.route.clear()
+                p.bypass_until=self.time+1.25
+            else:
+                p.stuck=0
+            p.last_progress=(p.x,p.z)
+            # A pickup inside a house can have the same XZ as a bot on the roof.
+            for house in HOUSES.query(p.x,p.z,p.x,p.z):
+                if (abs(p.x-house.x)<=house.w/2+.24 and abs(p.z-house.z)<=house.d/2+.28
+                        and p.y>=house.y+house.height-.1):
+                    edge=house.z+(house.d/2+1.6)*(1 if p.z>=house.z else -1)
+                    p.route=[(p.x,edge)]
+                    p.route_goal=None
+                    p.mx,p.mz=0,1
+                    p.yaw=pi if edge>p.z else 0
+                    p.current_target=None
+                    return
             target=self.nearest(p)
             if target and target[0]=="revive":
                 mate=self.players[target[1]]
                 if not mate.stand:
                     p.moves.add("interact")
+                p.mx=p.mz=0
                 return
             candidates=[o for o in self.players.values() if o.team!=p.team and o.stage=="ground" and near(p,o)<34]
-            visible=min(candidates,key=lambda o:near(p,o),default=None)
-            if visible is not None and obstruction((p.x,p.y+1.46,p.z),(visible.x-p.x,visible.y-p.y,visible.z-p.z))<.985:
-                visible=None
+            visible=next((o for o in sorted(candidates,key=lambda o:near(p,o))
+                          if obstruction((p.x,p.y+1.46,p.z),(o.x-p.x,o.y-p.y,o.z-p.z))>=.985),None)
+            if visible and visible.id!=p.current_target:
+                p.reaction=self.time+self.rng.uniform(.32,.68)
             p.current_target=visible.id if visible else None
             if p.ammo and p.gun and p.gun.clip<=2:
                 p.moves.add("reload")
@@ -646,30 +752,34 @@ class Match:
                 p.moves.add("heal")
             z_x,z_z,r=self.zone
             ring=hypot(p.x-z_x,p.z-z_z)>=r-5
-            if ring or self.time>FLIGHT+92 and r<45:
+            mate=next((o for o in self.players.values() if o.team==p.team and o.knock and not o.stand),None)
+            if mate and near(p,mate)<38 and (not ring or near(p,mate)<6):
+                end=(mate.x,mate.z)
+                p.current_target=None
+            elif ring or self.time>FLIGHT+92 and r<45:
                 end=(self.next_zone[0]+self.rng.uniform(-4,4),self.next_zone[1]+self.rng.uniform(-4,4))
             elif visible is not None and p.gun:
                 end=(visible.x+self.rng.uniform(-4,4),visible.z+self.rng.uniform(-4,4))
-                p.reaction=self.time+self.rng.uniform(.12,.5)
+
             else:
                 desired=[d for d in self.drops.values() if (d.kind in WEAPONS and not p.gun)
                          or (d.kind in ("armor","heavy") and p.armor<31) or (d.kind=="med" and p.med<2)
                          or (d.kind=="ammo" and p.ammo<25)]
                 nearby=sorted(desired,key=lambda d:near(p,d))[:3]
                 if nearby:
-                    prize=nearby[0]
+                    prize=nearby[min(int(p.stuck),len(nearby)-1)]
                     end=(prize.x,prize.z)
                 else:
                     end=(z_x+self.rng.uniform(-r*.37,r*.37),z_z+self.rng.uniform(-r*.37,r*.37))
             self.set_bot_course(p,end)
         target=self.players.get(p.current_target)
-        usable=self.nearest(p)
+        usable=self.nearest(p) if self.tick%4==0 else None
         if usable and usable[0]=="supply":
             drop=self.drops[usable[1]]
             if (drop.kind in WEAPONS and not p.gun or drop.kind=="ammo" and p.ammo<100 or
                 drop.kind=="med" and p.med<3 or drop.kind in ("armor","heavy") and p.armor<44):
                 p.moves.add("interact")
-        while p.route and hypot(p.route[0][0]-p.x,p.route[0][1]-p.z)<.78:
+        while p.route and hypot(p.route[0][0]-p.x,p.route[0][1]-p.z)<.31:
             p.route.pop(0)
         if p.route:
             tx,tz=p.route[0]
@@ -678,8 +788,11 @@ class Match:
             p.mx=0
         else:
             p.mx=p.mz=0
+        if p.stuck>=2 and self.time<p.bypass_until:
+            p.mx=1 if (int(p.jump_time)+int(p.stuck)//2)%2 else -1
+            p.mz=-.35
         p.pitch=0
-        if target is not None and p.gun and target.stage=="ground" and self.time>=p.reaction:
+        if self.time>=p.bypass_until and hypot(p.x-self.zone[0],p.z-self.zone[1])<self.zone[2] and target is not None and p.gun and target.stage=="ground" and self.time>=p.reaction:
             distance=near(p,target)
             if distance<30 and obstruction((p.x,p.y+1.48,p.z),(target.x-p.x,target.y-p.y,target.z-p.z))>.989:
                 p.yaw=atan2(target.x-p.x,p.z-target.z)+self.rng.uniform(-.046,.046)
@@ -690,11 +803,14 @@ class Match:
         p.run=not p.fire
 
     def set_bot_course(self,p,target):
-        x,z=target
-        if obstruction((p.x,p.y+.62,p.z),(x-p.x,terrain(x,z)-p.y,z-p.z))>=.995:
-            p.route=[target]
+        if p.route and p.route_goal and hypot(target[0]-p.route_goal[0],target[1]-p.route_goal[1])<2:
             return
-        p.route=path_to((p.x,p.z),target)
+        p.route_goal=target
+        cars=[c for c in self.vehicles.values() if near(p,c)<12]
+        if not cars and walkable((p.x,p.z),target):
+            p.route=[target]
+        else:
+            p.route=path_to((p.x,p.z),target,cars)
 
     def advance(self):
         if self.phase=="finished":
@@ -705,6 +821,9 @@ class Match:
             self.phase="ground"
         self.plane=self.plane_position()
         self.update_zone()
+        helpers={o.current_target for o in self.players.values() if o.knock and o.stand>0}
+        for actor in self.players.values():
+            actor.helping=actor.id in helpers
         for p in self.players.values():
             if p.stage=="out":
                 continue

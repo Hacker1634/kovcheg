@@ -164,6 +164,7 @@ def test_two_clients_room_and_shared_flight_state(monkeypatch):
         return models.User(id=n,telegram_id=123400+n,first_name=f"Player {n}")
 
     app.dependency_overrides[current_user]=user
+    app.dependency_overrides[kovzone.require_admin]=user  # Private preview, synthetic members only
     app.dependency_overrides[kovzone.get_db]=lambda:None
     monkeypatch.setattr(kovzone,"character_wardrobe",lambda db,uid:{"cape":"wardrobe_cape_k"} if uid==1 else {})
     base="/api/arcade/kovzone"

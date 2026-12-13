@@ -5,7 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import chain
-from math import cos, exp, floor, hypot, sin
+from math import atan2, pi, cos, exp, floor, hypot, sin
 from random import Random
 
 LIMIT = 96
@@ -65,7 +65,7 @@ class Building:
                                       self.roof, self.palette, self.door)]
 
     def ceiling(self, x):
-        return self.y + self.height + self.roof * max(0, 1 - abs(x-self.x)/(self.w/2))
+        return self.y + self.height + self.roof * max(0, 1 - abs(x-self.x)/(self.w/2+.21))
 
 
 def clamp(value, minimum, maximum):
@@ -196,7 +196,53 @@ class Spatial:
                         yield ob
 
 
-SOLIDS=Spatial(WALLS+PROPS)
+def scenery():
+    """One placement list for the renderer, navigation and physics."""
+    rng = Random(74201)
+    trees, stones, poles, benches = [], [], [], []
+    bounds = []
+    def clear(x,z,margin):
+        return (terrain(x,z) > .05
+                and all(abs(x-b.x)>b.w/2+margin or abs(z-b.z)>b.d/2+margin for b in BUILDINGS)
+                and all(hypot(x-a,z-b)>2.25+margin for a,b in CARS)
+                and all(abs(x-b.x)>b.w/2+margin or abs(z-b.z)>b.d/2+margin for b in bounds+list(PROPS[-4:])))
+    for road,(x,z,xx,zz,width) in enumerate(ROADS):
+        length=hypot(xx-x,zz-z)
+        count=int(length/19)
+        for i in range(1,count):
+            side=1 if (i+road)%2 else -1
+            ox,oz=(zz-z)/length*side,(x-xx)/length*side
+            px=x+(xx-x)*i/count+ox*(width/2+1.24)
+            pz=z+(zz-z)*i/count+oz*(width/2+1.24)
+            if not clear(px,pz,1.45): continue
+            yaw=atan2(ox,oz)+pi
+            y=terrain(px,pz)
+            poles.append((px,y,pz,yaw))
+            bounds.append(Block(px,pz,.21,.21,y-.08,y+4.56))
+            bx,bz=px+ox*1.03+(xx-x)/length*3.3,pz+oz*1.03+(zz-z)/length*3.3
+            if i%3==1 and clear(bx,bz,1.45):
+                y=terrain(bx,bz)
+                benches.append((bx,y,bz,yaw))
+                bounds.append(Block(bx,bz,1.9*abs(oz)+.71*abs(ox),1.9*abs(ox)+.71*abs(oz),y-.08,y+.89))
+    for _ in range(1400):
+        x,z=rng.uniform(-92,92),rng.uniform(-92,92)
+        if any(_road_distance(x,z,r)<1.55 for r in ROADS) or not clear(x,z,1.7): continue
+        y=terrain(x,z)
+        if len(trees)<175 and rng.random()<.58:
+            h=rng.uniform(2.3,7.7)
+            trees.append((x,z,y,h,rng.random()*2*pi))
+            bounds.append(Block(x,z,h*.147,h*.147,y-.1,y+h*.74))
+        elif len(stones)<95:
+            h=rng.uniform(.37,1.09)
+            stones.append((x,z,y,h,rng.random()*2*pi))
+            bounds.append(Block(x,z,h*1.92,h*1.92,y-.1,y+h*.77))
+        if len(trees)==175 and len(stones)==95: break
+    return dict(trees=trees,stones=stones,poles=poles,benches=benches),tuple(bounds)
+
+
+SCENERY,DETAILS=scenery()
+SOLIDS=Spatial(WALLS+PROPS+DETAILS)
+SUPPORTS=Spatial(PROPS+DETAILS)
 HOUSES=Spatial(BUILDINGS)
 
 
@@ -224,7 +270,7 @@ def obstruction(origin, delta):
         if hit is not None:
             best=min(best,hit)
     # Do not hit things on the other side of a closed pitched roof.
-    if abs(dy)>.0001:
+    if abs(dy)>.0001 or abs(dx)>.0001:
         for house in HOUSES.query(x,z,x+dx,z+dz):
             for side in (-1,1):
                 slope=house.roof*2/house.w*-side
@@ -241,30 +287,46 @@ def obstruction(origin, delta):
 
 
 def blocked(x,z,y,r=.32):
-    return any(solid.lo<y+1.77 and solid.hi>y+.25 and
-               abs(x-solid.x)<solid.w/2+r and abs(z-solid.z)<solid.d/2+r
-               for solid in SOLIDS.query(x-r,z-r,x+r,z+r))
+    for ob in SOLIDS.query(x-r,z-r,x+r,z+r):
+        if ob.lo>=y+1.77 or ob.hi<=y+.035:
+            continue
+        dx=max(0,abs(x-ob.x)-ob.w/2)
+        dz=max(0,abs(z-ob.z)-ob.d/2)
+        if dx*dx+dz*dz<r*r:
+            return True
+    return False
 
 
 def moving(x,z,y,dx,dz,r=.32):
-    ox,oz=x,z
-    x=clamp(x+dx,-LIMIT+.35,LIMIT-.35)
-    if blocked(x,z,y,r):
-        x=ox
-    z=clamp(z+dz,-LIMIT+.35,LIMIT-.35)
-    if blocked(x,z,y,r):
-        z=oz
+    # Subdivide diagonal motion so narrow posts cannot be skipped.
+    count=1+int(hypot(dx,dz)/.21)
+    edge=LIMIT-r-.03
+    for _ in range(count):
+        tx=clamp(x+dx/count,-edge,edge)
+        tz=clamp(z+dz/count,-edge,edge)
+        if not blocked(tx,z,y,r): x=tx
+        if not blocked(x,tz,y,r): z=tz
     return x,z
 
 
 def surface(x,z,from_y):
     base=terrain(x,z)
     for b in HOUSES.query(x,z,x,z):
-        if abs(x-b.x)<=b.w/2 and abs(z-b.z)<=b.d/2:
+        if abs(x-b.x)<=b.w/2+.21 and abs(z-b.z)<=b.d/2+.26:
             roof=b.ceiling(x)
-            if roof<=from_y+.30:
-                base=max(base,roof)
+            base=max(base,roof if roof<=from_y+.30 else b.y)
+    for ob in SUPPORTS.query(x,z,x,z):
+        if ob.hi<=from_y+.04 and abs(x-ob.x)<=ob.w/2 and abs(z-ob.z)<=ob.d/2:
+            base=max(base,ob.hi)
     return base
+
+
+def overhead(x,z,y,r=.32):
+    limit=float("inf")
+    for ob in SOLIDS.query(x-r,z-r,x+r,z+r):
+        if ob.lo>=y+1.769 and abs(x-ob.x)<ob.w/2+r and abs(z-ob.z)<ob.d/2+r:
+            limit=min(limit,ob.lo-1.77)
+    return limit
 
 
 @lru_cache(maxsize=1)
@@ -273,5 +335,5 @@ def world_payload():
         "boundary":LIMIT, "step":STEP, "grid":GRID, "heights":HEIGHTS,
         "sites":POI, "roads":ROADS, "houses":[b.wire() for b in BUILDINGS],
         "walls":[w.wire()+[b.palette] for b in BUILDINGS for w in _building_wall_rows(b)], "crates":CRATES, "landmarks":LANDMARKS,
-        "palette":PALETTES,
+        "palette":PALETTES, "scenery":SCENERY, "objects":[b.wire() for b in PROPS+DETAILS],
     }
