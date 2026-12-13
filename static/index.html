@@ -12,24 +12,24 @@
     } catch (_) {}
   </script>
   <title>Ковчег</title>
-  <link rel="icon" href="/static/releases/winter-2026-r107/media/mark.png" type="image/png">
-    <link rel="license" href="/static/releases/winter-2026-r107/media/casino/credits.txt">
+  <link rel="icon" href="/static/releases/winter-2026-r108/media/mark.png" type="image/png">
+    <link rel="license" href="/static/releases/winter-2026-r108/media/casino/credits.txt">
   <template id="kov-release-styles">
   <link rel="stylesheet" href="/static/style.css?v=288">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/winter.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/winter-opening-0112.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/pig-overhang-v2.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/appearance.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/frozen-glass.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/station-layout.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/final-polish.css?dock=2">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/holiday.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/mobile-window.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/kovbox-stage.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/inventory.css?gift-scenes=2">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/custom-3d.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/road-home.css">
-  <link rel="stylesheet" href="/static/releases/winter-2026-r107/entry.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/winter.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/winter-opening-0112.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/pig-overhang-v2.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/appearance.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/frozen-glass.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/station-layout.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/final-polish.css?dock=2">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/holiday.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/mobile-window.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/kovbox-stage.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/inventory.css?gift-scenes=2">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/custom-3d.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/road-home.css">
+  <link rel="stylesheet" href="/static/releases/winter-2026-r108/entry.css">
   </template>
   <style id="kov-entry-fallback">
     #entry-screen { position: fixed; inset: 0; display: grid; place-items: center; z-index: 500; background: #0d1733; }
@@ -42,7 +42,7 @@
     window.kovAssetCacheReady = (async () => {
       if (!navigator.serviceWorker || !window.caches) return false;
       const workers = navigator.serviceWorker;
-      const url = new URL("/asset-worker.js?release=winter-2026-r107", location.href);
+      const url = new URL("/asset-worker.js?release=winter-2026-r108", location.href);
       const ready = () => workers.controller?.scriptURL === url.href;
       if (ready()) return true;
       return new Promise(resolve => {
@@ -129,7 +129,7 @@
       }
       const telegram = document.createElement("script");
       telegram.async = true;
-      telegram.src = "/static/releases/winter-2026-r107/telegram-web-app.js";
+      telegram.src = "/static/releases/winter-2026-r108/telegram-web-app.js";
       const telegramReady = new Promise((resolve, reject) => {
         telegram.onload = resolve;
         telegram.onerror = () => reject(new Error("Telegram SDK недоступен"));
@@ -140,7 +140,7 @@
         .then(() => {
           const app = document.createElement("link");
           app.rel = "modulepreload";
-          app.href = "/static/releases/winter-2026-r107/app.js?opening=economy";
+          app.href = "/static/releases/winter-2026-r108/app.js?opening=economy";
           document.head.appendChild(app);
           const styles = document.getElementById("kov-release-styles").content;
           const links = [...styles.querySelectorAll("link")].map(link => new Promise(resolve => {
@@ -150,7 +150,7 @@
           return within(Promise.all(links), 3500, "Истекло ожидание оформления").catch(console.warn);
         });
       await within(Promise.all([stylesReady, telegramReady]), 10_000, "Истекло ожидание настроек запуска");
-      await within(import("/static/releases/winter-2026-r107/app.js?opening=economy"), 10_000, "Истекло ожидание приложения");
+      await within(import("/static/releases/winter-2026-r108/app.js?opening=economy"), 10_000, "Истекло ожидание приложения");
       document.getElementById("kov-entry-fallback")?.remove();
     })().catch(window.kovEntryFail);
   </script>

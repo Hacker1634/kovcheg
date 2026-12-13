@@ -1,6 +1,6 @@
 services:
   kovcheg:
-    image: "kovcheg-winter:kovzone-r106"
+    image: "kovcheg-winter:kovzone-preview-r108"
     environment:
       HF_HUB_OFFLINE: "1"
       KOVCHEG_BETA: "1"
