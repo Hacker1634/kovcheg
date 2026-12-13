@@ -204,3 +204,34 @@ def test_two_clients_room_and_shared_flight_state(monkeypatch):
             assert len({p["team"] for p in battle["players"]})==2
         client.post(base+"/leave",headers=p1)
         client.post(base+"/leave",headers=p2)
+
+
+def test_island_layout_and_approaches():
+    from app.kovzone_world import PROPS, CRATES, POI, CARS
+    assert len(POI) >= 10 and LIMIT >= 136
+    for house in BUILDINGS:
+        for side in (-1, 1):
+            for i in range(7):
+                x = house.x + house.door*.24
+                z = house.z + side*(house.d/2+i*.4)
+                assert not blocked(x,z,max(house.y,terrain(x,z))), (x,z)
+    for x,z in CARS:
+        assert not blocked(x,z,terrain(x,z),2)
+    fixtures = PROPS[len(CRATES):]
+    for i, prop in enumerate(fixtures):
+        for other in BUILDINGS + fixtures[:i]:
+            assert (abs(prop.x-other.x) >= (prop.w+other.w)/2+.2 or
+                    abs(prop.z-other.z) >= (prop.d+other.d)/2+.2)
+
+
+def test_flight_routes_have_varied_headings_and_land_endpoints():
+    directions = set()
+    for seed in range(24):
+        game = make_match(seed=seed)
+        x,z,a,b = game.route
+        assert terrain(x,z)>0 and terrain(a,b)>0
+        assert math.hypot(a-x,b-z)>210
+        directions.add((a>x,b>z))
+        game.time = FLIGHT
+        assert game.plane_position()[:2] == pytest.approx((a,b))
+    assert len(directions)==4

@@ -13,7 +13,7 @@ from app.kovzone_world import (
 )
 
 DT = .05
-FLIGHT = 17.0
+FLIGHT = 22.0
 MODES = {"solo": {"label": "Соло", "slots": 12}, "duo": {"label": "Дуэты", "slots": 4}}
 WEAPONS = {
     "spark": {"name": "Искра", "clip": 12, "damage": 23, "delay": .34, "spread": .022, "range": 49, "reload": 1.16},
@@ -24,7 +24,7 @@ WEAPONS = {
 ITEMS = {"ammo": "Боезапас", "med": "Аптечка", "armor": "Броня", "heavy": "Усиленная броня",
          **{k: v["name"] for k,v in WEAPONS.items()}}
 ACTIONS = frozenset(("jump", "chute", "interact", "heal", "reload", "switch", "hop"))
-ZONE_STAGES = ((29,22,81,2),(23,23,56,3),(19,23,35,5),(14,18,18,8),(10,17,8,13),(10,30,1.8,22))
+ZONE_STAGES = ((32,26,116,2),(23,25,74,3),(19,23,40,5),(14,18,18,8),(10,17,8,13),(10,30,1.8,22))
 
 
 def near(a,b):
@@ -222,9 +222,13 @@ class Match:
         self.drop_id=0
         self.drops={}
         self.vehicles={i:Buggy(i,x,z,terrain(x,z), .3 if i%2 else pi/2) for i,(x,z) in enumerate(CARS)}
-        direction=self.rng.choice((-1,1))
-        offset=self.rng.uniform(-34,13)
-        self.route=(-94*direction,offset-23,94*direction,offset+23)
+        # Random chord, bounded length and a dry landing at both ends.
+        bearing=self.rng.uniform(0,2*pi)
+        offset=self.rng.uniform(-54,54)
+        span=((LIMIT-22)**2-offset**2)**.5
+        dx,dz=cos(bearing),sin(bearing)
+        self.route=tuple(value for t in (-span,span)
+                         for value in (dx*t-dz*offset, dz*t+dx*offset))
         self.plane=self.plane_position()
         self.circles=self.plan_zone()
         self.zone=self.circles[0][2:5]
@@ -235,11 +239,11 @@ class Match:
         for slot,p in enumerate(players):
             p.x,p.z,p.y,self_heading=self.plane
             p.yaw=self_heading
-            p.jump_time=3.5+(slot/max(1,len(players)-1))*10+self.rng.uniform(0,.7)
+            p.jump_time=2.3+(slot/max(1,len(players)-1))*(FLIGHT-5.3)+self.rng.uniform(0,.7)
 
     def plan_zone(self):
         x=z=0.0
-        radius=121.0
+        radius=194.0
         t=FLIGHT
         segments=[]
         self.last_surge=0
@@ -349,8 +353,8 @@ class Match:
             p.vy=max(-12.5,p.vy-16*DT)
         else:
             p.vy=max(-3.15,min(-2.5,p.vy+5.5*DT))
-        if p.y < 14:
-            p.x,p.z=moving(p.x,p.z,p.y,p.vx*DT,p.vz*DT,.28)
+        if p.y < 25:
+            p.x,p.z=moving(p.x,p.z,p.y,p.vx*DT,p.vz*DT,.32)
         else:
             p.x=clamp(p.x+p.vx*DT,-LIMIT+.45,LIMIT-.45)
             p.z=clamp(p.z+p.vz*DT,-LIMIT+.45,LIMIT-.45)
@@ -724,7 +728,7 @@ class Match:
             p.last_progress=(p.x,p.z)
             # A pickup inside a house can have the same XZ as a bot on the roof.
             for house in HOUSES.query(p.x,p.z,p.x,p.z):
-                if (abs(p.x-house.x)<=house.w/2+.24 and abs(p.z-house.z)<=house.d/2+.28
+                if (abs(p.x-house.x)<=house.w/2+.46 and abs(p.z-house.z)<=house.d/2+.46
                         and p.y>=house.y+house.height-.1):
                     edge=house.z+(house.d/2+1.6)*(1 if p.z>=house.z else -1)
                     p.route=[(p.x,edge)]

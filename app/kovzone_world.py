@@ -8,30 +8,68 @@ from itertools import chain
 from math import atan2, pi, cos, exp, floor, hypot, sin
 from random import Random
 
-LIMIT = 96
+LIMIT = 144
 STEP = 3
 GRID = 2 * LIMIT // STEP + 1
+# Main roads follow the terraces. Buildable plots are levelled before sampling.
 POI = (
-    ("Маяк", -66, 49, 18),
-    ("Квартал", -9, 16, 36),
-    ("Порт", 62, 32, 21),
-    ("Радар", -53, -57, 19),
-    ("Теплицы", 48, -48, 21),
+    ("Маяк",-106,83,22), ("Старый город",-11,18,37), ("Док №7",99,29,30),
+    ("Обсерватория",-86,-80,24), ("Оранжереи",69,-61,24),
+    ("Лесопилка",-103,-8,24), ("Карьер",2,-99,25),
+    ("Ривьера",17,98,27), ("Депо",94,92,21), ("Выселки",-49,54,17),
 )
 ROADS = (
-    (-79, 22, 78, 22, 5.6), (-57, -69, -57, 55, 4.6),
-    (45, -64, 45, 42, 5.2), (-16, -16, -16, 57, 5.5),
-    (-61, -37, 68, -37, 4.7), (-74, 51, -55, 51, 3.6),
-    (-38, 5, 32, 5, 4.1), (-39, 39, 31, 39, 4.1),
-    (25, -9, 25, 51, 4.1), (65, 15, 65, 50, 4.1),
+    (-116,22,121,22,5.6),(-73,-98,-73,94,5), (46,-96,46,99,5.2),
+    (-16,-28,-16,108,5.5),(-106,-37,108,-37,4.7),(-120,74,-73,74,4.5),
+    (-45,5,39,5,4.1),(-73,39,46,39,4.1),(25,-18,25,55,4.1),(98,-55,98,60,5),
+    (-73,-96,46,-96,4.6),(-106,-37,-106,22,4),(-16,88,111,88,5.1),
+    (64,-37,64,-83,4.5),(46,58,98,58,4.8),(87,58,87,111,4.5),
+    (-73,-54,-106,-54,4),(-46,39,-46,71,3.8),(7,-37,7,-96,4.1),
+    (-16,109,46,109,4),(-90,74,-90,105,4),(-38,-37,-38,5,4.5),
 )
+# wall, roof, finish
 PALETTES = (
-    ("#d7c7a8", "#5b433d", "stucco"),
-    ("#c7d1cf", "#485965", "stucco"),
-    ("#aab7a0", "#435150", "timber"),
-    ("#cfb1a1", "#6d413a", "stucco"),
-    ("#bac9c3", "#536168", "metal"),
-    ("#d4cec1", "#585c53", "metal"),
+    ("#f0d7b6","#a75034","stucco"),("#c0d0d5","#435877","stucco"),
+    ("#a98159","#3b5354","timber"),("#d49070","#854335","stucco"),
+    ("#779eaa","#324958","metal"),("#d4c6a9","#765043","metal"),
+    ("#b86551","#423f43","brick"),("#e2ebe5","#4f9fa2","glass"),
+    ("#e5e9e9","#54789f","ceramic"),("#7a4835","#505760","timber"),
+    ("#adb2b8","#393f4a","concrete"),("#c9a477","#684738","brick"),
+)
+# x, z, width, depth, eaves, ridge rise, material
+PLOTS = (
+    # Old town: shops, town hall, workshop and residential lanes
+    (-26,-12,9,10,5.6,1.3,6),(-7,-9,6,9,3.3,1.9,0),(4,-11,11,12,4.4,0,1),
+    (16,-7,7,8,3.4,1.6,3),(34,-9,10,15,4.6,.65,11),
+    (-32,13,7,8,3.5,1.3,3),(-23,13,6,9,4.1,0,1),(-7,13,8,8,3.8,1.7,0),
+    (12,13,12,9,6.6,.85,6),(33,12,8,7,3.8,0,0),
+    (-28,30,12,9,4.7,.8,11),(-8,31,7,8,3.2,1.8,2),(4,31,9,8,4.2,0,3),
+    (17,31,6,9,3.5,1.6,1),(34,31,10,8,3.6,.9,6),
+    # Hamlet and sawmill
+    (-59,51,10,10,3.6,2.4,2),(-34,55,8,12,3.5,2.5,9),(-56,65,6,8,3,1.8,9),
+    (-117,-18,10,17,5.8,1.6,9),(-91,-19,16,10,4.5,1.7,2),(-95,8,8,11,3.3,2,9),
+    (-117,8,11,7,4,.5,5),
+    # Lighthouse, radar campus
+    (-111,87,9,11,3.4,2.2,8),(-99,99,8,10,3,1.9,0),(-100,63,7,8,4,0,8),
+    (-96,-78,11,13,4.8,0,10),(-83,-63,9,9,3.6,.6,4),(-84,-92,8,10,3.6,0,10),
+    # Glass growing houses and boiler house
+    (54,-61,9,22,3.2,1.8,7),(76,-62,12,25,3.9,2,7),(90,-53,7,14,3.1,1.4,7),
+    (74,-84,11,8,4.8,1,6),(55,-43,8,5,3.4,0,5),
+    # Quarry
+    (-9,-111,14,12,5,0,10),(19,-84,12,13,4.3,.7,5),(-7,-76,8,9,3.5,0,4),
+    # Container terminal
+    (81,10,18,13,5.4,1.3,4),(111,9,13,14,4.2,0,10),
+    (79,40,13,21,5.9,.85,5),(111,48,13,10,3.6,0,4),(109,-12,9,11,4,1,6),
+    # South coast
+    (-5,99,9,10,4,0,8),(9,98,8,9,3.2,1,1),(36,99,11,11,5,0,8),
+    (20,78,16,9,4.6,1.6,0),(3,77,8,9,3.6,0,8),(28,119,8,8,3.3,1.6,8),
+    # Rail depot
+    (103,75,20,13,6,1.5,6),(76,77,12,10,4.8,1,11),(75,102,12,15,5,1.5,4),
+    (99,103,10,10,3.3,0,6),
+    # Outlying cabins
+    (-48,-24,8,11,3.5,2,2),(-49,-67,7,12,3.8,2.4,9),(28,-27,8,10,3.7,1.7,0),
+    (58,10,8,9,3.4,0,10),(-37,95,9,12,3.2,1.7,2),(-29,72,8,11,3.7,2.3,9),
+    (107,-73,8,11,3.4,2.1,2),(33,-109,10,12,3.6,1,5),
 )
 
 
@@ -79,17 +117,41 @@ def _road_distance(x, z, road):
     return hypot(x-x0-t*dx,z-z0-t*dz)-width/2
 
 
-def _height_at_origin(x, z):
-    hills = 1.4 * sin(.047*x+.9) * cos(.053*z)
-    hills += 3.8 * exp(-((x+24)**2 + (z+58)**2)/930)
-    hills += 2.1 * exp(-((x-59)**2 + (z+74)**2)/390)
-    hills += .42 * (sin(.18*x+.12*z) + cos(.11*z-.17*x))
-    factor = min([clamp((hypot(x-px,z-pz)-r*.64)/11,0,1) for _,px,pz,r in POI]
-                 + [clamp(_road_distance(x,z,road)/7,0,1) for road in ROADS])
-    edge=max(abs(x),abs(z))+.95*sin(x*.129+z*.08)+1.8*cos(z*.145-x*.032)
-    shore=clamp((edge-81)/15,0,1)
-    land=max(.10,.60+hills*factor)
-    return round(land*(1-shore*.76)-1.13*shore*shore,3)
+def _smooth(t):
+    t = clamp(t, 0, 1)
+    return t*t*(3-2*t)
+
+
+def _relief(x,z):
+    ridge=10.4*exp(-((x+87)**2+(z+80)**2)/1850)
+    dunes=5.8*exp(-((x+56)**2+(z-88)**2)/930)
+    knoll=6.9*exp(-((x-69)**2+(z+14)**2)/260)
+    rim=hypot(x*.88,z+103)
+    quarry=5.7*exp(-((rim-30)/10)**2)
+    return .64+ridge+dunes+knoll+quarry
+
+
+def _height_at_origin(x,z):
+    rough=.95*sin(.079*x+.9)*cos(.083*z)+.44*sin(.18*x+.12*z)+.3*cos(.14*z-.11*x)
+    factor=min(_smooth(_road_distance(x,z,r)/7) for r in ROADS)
+    land=max(.19,_relief(x,z)+rough*factor)
+    # Quays and the boulevard are flat. Other districts sit on different terraces.
+    # Nearest foundations take precedence at shared borders.
+    weight=total=blend=0.
+    for cx,cz,w,d,*_ in PLOTS:
+        gap=max(abs(x-cx)-w/2,abs(z-cz)-d/2)
+        if gap<12:
+            f=_smooth((12-gap)/8)
+            strength=f**6/max(.2,gap-2.8)**2
+            weight+=strength
+            total+=_relief(cx,cz)*strength
+            blend=max(blend,f)
+    if weight:
+        land+=(total/weight-land)*blend
+    edge=max(abs(x),abs(z))+.65*sin(x*.129+z*.08)+2.4*cos(z*.145-x*.032)
+    edge+=12*exp(-((x-132)**2+(z+44)**2)/600)+14*exp(-((x+56)**2+(z-137)**2)/450)
+    beach=_smooth((edge-124)/19)
+    return round(land*(1-beach)-1.48*beach,3)
 
 
 HEIGHTS = tuple(_height_at_origin(ix*STEP-LIMIT, iz*STEP-LIMIT)
@@ -141,22 +203,8 @@ def _building_wall_rows(b):
 
 def _structures():
     rng=Random(80073)
-    bld=[]
-    def add(x,z,w,d,h,roof,palette):
-        bld.append(Building(x,z,w,d,terrain(x,z)+.02,h,roof,palette,rng.randrange(-1,2)))
-    for row,z in enumerate((-10,12,31,48)):
-        for col,x in enumerate((-33,-24,-8,4,16,32)):
-            if (row,col) in ((0,0),(3,3),(1,5)):
-                continue
-            w,d=rng.uniform(5.4,7.6),rng.uniform(6.0,9.7)
-            add(x,z,w,d,rng.uniform(3.1,4.65),rng.uniform(.90,1.53),rng.randrange(4))
-    for x,z,w,d in ((57,11,10,12),(73,13,12,13),(56,33,13,15),(74,35,12,14),(56,51,12,9),(72,53,9,10)):
-        add(x,z,w,d,4.45,.9,4+rng.randrange(2))
-    for x,z in ((-71,46),(-69,61),(-79,61),(-43,54),(-66,-56),(-44,-64),
-                (-44,-48),(-62,-72),(-70,-29),(-75,5),(40,-58),(55,-58),
-                (51,-45),(65,-45),(57,-29),(32,-69),(-20,74),(8,73)):
-        add(x,z,rng.uniform(5.8,8.0),rng.uniform(6.0,8.8),rng.uniform(2.95,3.95),1.18,rng.randrange(6))
-    return tuple(bld)
+    return tuple(Building(x,z,w,d,terrain(x,z)+.02,h,r,p,rng.randrange(-1,2))
+                 for x,z,w,d,h,r,p in PLOTS)
 
 
 BUILDINGS=_structures()
@@ -168,12 +216,36 @@ CRATES=tuple(
     for i,b in enumerate(BUILDINGS)
 )
 LANDMARKS=(
-    (-72,50,2.0,2.0,7.6,0), (-53,-58,2.4,2.4,5.1,1),
-    (76,26,2.5,2.5,8.2,2), (7,13,1.7,1.7,4.0,3),
+    (-101,85,2.6,2.6,11.8,0), (-83,-78,3.5,3.5,6.6,1),
+    (118,31,2.5,2.5,8.2,2), (1,14,2,2,5.7,3),
 )
+# Each freestanding prop is shared by the client, navigation and collisions.
+def _fixtures():
+    rows=[]
+    def place(kind,x,z,w,d,h,tone):
+        rows.append((kind,x,z,w,d,h,terrain(x,z),tone))
+    for i,(x,z) in enumerate(((84,26),(91,27),(92,38),(91,47),(105,30),(105,37),(112,37),(119,41),
+                              (21,-108),(25,-108),(14,-105),(109,97),(110,105))):
+        place('freight',x,z,2.55,6.2,4.9 if i in (0,5,9) else 2.45,i%4)
+    for i,(x,z) in enumerate(((-116,-4),(-112,1),(-95,-8),(-87,-8),(-87,0),(-115,16))):
+        place('logs',x,z,5.6,1.9,1.65,i%2)
+    for i,(x,z) in enumerate(((-21,-98),(-20,-106),(-13,-89),(-5,-87),(16,-117),(28,-83))):
+        place('stone',x,z,4.4,3.8,2+i%3,i%3)
+    for x,z in ((-1,11),(2,9),(18,97),(27,96),(55,-78),(82,92)):
+        place('stall',x,z,3.1,1.45,2.6,int(x)%3)
+    for x,z in ((54,-82),(59,-82),(84,102),(-96,-66),(-90,-66)):
+        place('tank',x,z,2.9,2.9,5,0)
+    for x,z in ((66,66),(74,66),(104,114),(113,114)):
+        place('coach',x,z,7.7,2.7,3.25,0)
+    return tuple(rows)
+
+
+FIXTURES=_fixtures()
 PROPS=tuple(Block(x,z,w,d,y,y+h) for x,z,y,w,d,h,_ in CRATES)
+PROPS+=tuple(Block(x,z,w,d,y,y+h) for _,x,z,w,d,h,y,_ in FIXTURES)
 PROPS+=tuple(Block(x,z,w,d,terrain(x,z),terrain(x,z)+h) for x,z,w,d,h,_ in LANDMARKS)
-CARS=((-28,20),(-62,24),(42,-38),(54,22),(74,47),(-57,-39),(18,40))
+CARS=((-28,22),(-72,27),(46,-38),(54,22),(98,47),(-73,-39),(18,39),
+      (-90,74),(87,88),(7,-96),(-106,-29),(64,-53),(29,109))
 
 
 class Spatial:
@@ -204,8 +276,9 @@ def scenery():
     def clear(x,z,margin):
         return (terrain(x,z) > .05
                 and all(abs(x-b.x)>b.w/2+margin or abs(z-b.z)>b.d/2+margin for b in BUILDINGS)
+                and all(abs(x-b.x-b.door*.24)>1.55+margin or abs(z-b.z)>b.d/2+3.1+margin for b in BUILDINGS)
                 and all(hypot(x-a,z-b)>2.25+margin for a,b in CARS)
-                and all(abs(x-b.x)>b.w/2+margin or abs(z-b.z)>b.d/2+margin for b in bounds+list(PROPS[-4:])))
+                and all(abs(x-b.x)>b.w/2+margin or abs(z-b.z)>b.d/2+margin for b in bounds+list(PROPS[len(CRATES):])))
     for road,(x,z,xx,zz,width) in enumerate(ROADS):
         length=hypot(xx-x,zz-z)
         count=int(length/19)
@@ -224,25 +297,28 @@ def scenery():
                 y=terrain(bx,bz)
                 benches.append((bx,y,bz,yaw))
                 bounds.append(Block(bx,bz,1.9*abs(oz)+.71*abs(ox),1.9*abs(ox)+.71*abs(oz),y-.08,y+.89))
-    for _ in range(1400):
-        x,z=rng.uniform(-92,92),rng.uniform(-92,92)
+    for _ in range(2200):
+        x,z=rng.uniform(-132,132),rng.uniform(-132,132)
         if any(_road_distance(x,z,r)<1.55 for r in ROADS) or not clear(x,z,1.7): continue
         y=terrain(x,z)
-        if len(trees)<175 and rng.random()<.58:
+        if len(trees)<345 and rng.random()<.58:
             h=rng.uniform(2.3,7.7)
             trees.append((x,z,y,h,rng.random()*2*pi))
             bounds.append(Block(x,z,h*.147,h*.147,y-.1,y+h*.74))
-        elif len(stones)<95:
+        elif len(stones)<180:
             h=rng.uniform(.37,1.09)
             stones.append((x,z,y,h,rng.random()*2*pi))
             bounds.append(Block(x,z,h*1.92,h*1.92,y-.1,y+h*.77))
-        if len(trees)==175 and len(stones)==95: break
+        if len(trees)==345 and len(stones)==180: break
     return dict(trees=trees,stones=stones,poles=poles,benches=benches),tuple(bounds)
 
 
 SCENERY,DETAILS=scenery()
 SOLIDS=Spatial(WALLS+PROPS+DETAILS)
-SUPPORTS=Spatial(PROPS+DETAILS)
+# The top of a gable is solid even when approached below the ridge.
+EAVES=tuple(Block(b.x,b.z+j*b.d/2,b.w,.25,b.y+2.38,b.y+b.height)
+            for b in BUILDINGS for j in (-1,1))
+SUPPORTS=Spatial(PROPS+DETAILS+EAVES)
 HOUSES=Spatial(BUILDINGS)
 
 
@@ -311,12 +387,12 @@ def moving(x,z,y,dx,dz,r=.32):
 
 def surface(x,z,from_y):
     base=terrain(x,z)
-    for b in HOUSES.query(x,z,x,z):
-        if abs(x-b.x)<=b.w/2+.21 and abs(z-b.z)<=b.d/2+.26:
+    for b in HOUSES.query(x-.46,z-.46,x+.46,z+.46):
+        if abs(x-b.x)<=b.w/2+.45 and abs(z-b.z)<=b.d/2+.45:
             roof=b.ceiling(x)
             base=max(base,roof if roof<=from_y+.30 else b.y)
-    for ob in SUPPORTS.query(x,z,x,z):
-        if ob.hi<=from_y+.04 and abs(x-ob.x)<=ob.w/2 and abs(z-ob.z)<=ob.d/2:
+    for ob in SUPPORTS.query(x-.32,z-.32,x+.32,z+.32):
+        if ob.hi<=from_y+.04 and max(0,abs(x-ob.x)-ob.w/2)**2+max(0,abs(z-ob.z)-ob.d/2)**2<=.32**2:
             base=max(base,ob.hi)
     return base
 
@@ -333,7 +409,7 @@ def overhead(x,z,y,r=.32):
 def world_payload():
     return {
         "boundary":LIMIT, "step":STEP, "grid":GRID, "heights":HEIGHTS,
-        "sites":POI, "roads":ROADS, "houses":[b.wire() for b in BUILDINGS],
+        "fixtures":FIXTURES, "sites":POI, "roads":ROADS, "houses":[b.wire() for b in BUILDINGS],
         "walls":[w.wire()+[b.palette] for b in BUILDINGS for w in _building_wall_rows(b)], "crates":CRATES, "landmarks":LANDMARKS,
         "palette":PALETTES, "scenery":SCENERY, "objects":[b.wire() for b in PROPS+DETAILS],
     }
