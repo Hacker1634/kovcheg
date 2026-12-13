@@ -15,6 +15,7 @@ var lamps:Array[Vector3]=[]
 var entries:Array[Vector3]=[]
 var inwards:Array[Vector2]=[]
 var homes:Array[Lot]=[]
+var harbor=preload("res://harbor.gd").new()
 var cells={}
 var concrete:StandardMaterial3D
 
@@ -45,6 +46,7 @@ func finish_cases():
         var facing=lot.transform.basis_xform(Vector2.LEFT)
         case_yaws.append(rad_to_deg(atan2(facing.x,facing.y)))
         case_levels.append(1)
+    harbor.install(self)
     for n in cases.size():
         var c=cases[n]
         for i in range(floori((c.x-1.)*.125),floori((c.x+1.)*.125)+1):
@@ -57,36 +59,67 @@ func finish_cases():
 # furniture so a runner can slide along the jamb without entering a wall.
 # Vector4 limits are xmin, xmax, ymin, ymax in the local horizontal plane.
 const HOME=[
-    Vector4(-11.525,-5.855,.235,1.955),
-    Vector4(-11.525,-10.075,1.95,3.41),
-    Vector4(-7.825,-6.425,1.95,3.41),
-    Vector4(-6.77,-6.415,3.4,4.95),
-    Vector4(-6.77,-5.875,4.12,4.95),
-    Vector4(STAIR_TOP,-6.41,4.2,4.95),
-    Vector4(-5.86,-4.88,.075,1.185),
-    Vector4(-4.945,-3.82,-.33,4.955),
-    Vector4(-3.83,.01,.30,.96),
-    Vector4(-11.285,-4.995,-4.385,-1.965),
-    Vector4(-5.01,.01,-4.545,-1.885)
+    # Counter, sideboard, table and the low bench under the vault window.
+    # The open end of the sideboard really is a recess by the front door.
+    Vector4(-11.49,-5.91,.28,1.87),
+    Vector4(-6.66,-5.91,-.26,1.87),
+    Vector4(-11.51,-6.43,1.861,1.955),
+    Vector4(-11.51,-10.075,1.95,3.396),
+    Vector4(-7.825,-6.43,1.95,3.396),
+    # Clear the last 4 cm of the low first riser on the vault's landing
+    # side. The standing-height stair post is farther back, at -7.09.
+    Vector4(-6.663,-6.425,3.385,3.83),
+    Vector4(-6.61,-6.425,3.82,4.95),
+    Vector4(-6.61,-5.985,4.12,4.95),
+    Vector4(STAIR_TOP,-6.41,4.25,4.95),
+    # The folded door jambs project from the wall, and the two flower pots
+    # are on the porch, outside the bay window. Retain the vault landing.
+    Vector4(-5.94,-4.69,.081,1.179),
+    Vector4(-4.70,-3.955,-.275,1.687),
+    Vector4(-4.56,-3.955,-.275,4.935),
+    Vector4(-4.748,-3.955,2.833,4.24),
+    Vector4(-3.97,-2.81,.335,.925),
+    Vector4(-2.82,.01,.304,.956),
+    # Garage. At the ends of the shelving there is space on both sides
+    # of the striped stall. The gate tracks only narrow the actual doorway.
+    Vector4(-11.337,-5.10,-4.395,-1.929),
+    Vector4(-11.337,-9.61,-4.977,-4.38),
+    Vector4(-11.337,-9.697,-1.94,-1.445),
+    Vector4(-6.45,-5.172,-1.94,-1.445),
+    Vector4(-5.815,-5.172,-4.977,-4.38),
+    Vector4(-5.18,-3.86,-4.544,-1.887),
+    Vector4(-3.868,.01,-4.704,-1.714)
 ]
 # The two planes meet at the open end of the landing. The long side of
 # the stairwell stays closed on both floors even during a sprint or jump.
 const UPPER=[
-    Vector4(-12.255,-11.61,2.21,4.95),
-    Vector4(-12.255,STAIR_TOP,4.2,4.95),
-    Vector4(-12.255,-7.38,2.21,3.41),
-    Vector4(-11.61,-11.29,.29,2.23),
-    Vector4(-11.61,-8.4,1.91,3.41),
-    Vector4(-8.401,-5.87,.27,3.41),
-    Vector4(-7.36,-5.87,3.40,3.68)
+    Vector4(-12.109,-11.65,2.21,4.95),
+    Vector4(-12.109,STAIR_TOP,4.25,4.95),
+    Vector4(-12.109,-6.011,2.21,3.378),
+    Vector4(-11.63,-6.011,1.93,3.378),
+    Vector4(-11.63,-11.295,.24,2.23),
+    Vector4(-8.395,-6.011,.325,3.378),
+    # Short section in front of the window seat ends at the stair guard.
+    Vector4(-6.55,-6.011,3.37,3.852)
 ]
 const DINER=[
-    Vector4(-.01,2.8,-5.462,-4.352),
-    Vector4(2.715,9.685,-6.075,-4.045),
-    Vector4(2.715,5.995,-4.05,-2.965),
-    Vector4(4.215,5.995,-2.97,6.075),
-    Vector4(5.99,9.685,4.985,6.075),
-    Vector4(9.115,9.685,-4.05,4.99)
+    # The handrails are farther apart than the door handles. The folded
+    # door leaves continue into the restaurant, past the facade.
+    Vector4(-.01,1.135,-5.764,-4.05),
+    Vector4(1.12,3.063,-5.452,-4.362),
+    Vector4(3.043,9.642,-6.05,-4.05),
+    Vector4(3.043,6.01,-4.06,-2.965),
+    Vector4(4.235,6.01,-2.97,6.05),
+    Vector4(6.,9.642,4.99,6.05),
+    Vector4(9.115,9.642,-4.06,5.01),
+    # Rounded counter ends and the last two stools. Avoid blocking the
+    # overhang as if there were an extra stool right at either end.
+    Vector4(5.997,6.73,-4.08,-3.75),
+    Vector4(5.997,6.73,4.64,5.01),
+    Vector4(6.7,7.058,-4.094,-3.97),
+    Vector4(6.7,7.058,4.91,5.013),
+    Vector4(8.792,9.14,-4.09,-3.97),
+    Vector4(8.792,9.14,4.91,5.013)
 ]
 
 # For visibility and camera use the actual wall, header, furniture and glass
@@ -108,35 +141,74 @@ const HOUSE_SOLIDS=[
     [-12.63,-11.89,-.69,.019,2.428,3.94],
     [-12.63,-11.89,1.513,2.986,2.428,3.94],
     [-12.63,-11.89,4.528,5.38,2.428,3.94],
-    [-10.88,-7.,-.69,-.13,1.54,2.64],
+    [-10.84,-7.04,-.69,-.086,1.54,2.18],
+    # Interior window stools and the reveal of the retracted front door.
+    [-5.62,-5.30,2.16,4.93,2.123,2.21],
+    [-5.49,-5.073,-.447,-.286,1.54,3.994],
+    [-5.49,-5.073,1.546,1.707,1.54,3.994],
+    [-5.49,-5.076,-.407,1.667,3.988,4.16],
+    [-5.237,-4.925,2.06,2.463,1.54,2.167],
+    [-5.237,-4.925,4.608,5.013,1.54,2.167],
     # Upper room shell, furniture and the guard around the cut-out.
     [-12.81,-12.63,-.87,5.56,4.49,7.65],
     [-12.81,-5.31,5.38,5.56,4.49,7.65],
     [-12.81,-5.31,-.87,-.69,4.49,7.65],
     [-5.49,-5.31,-.87,5.56,4.49,7.65],
-    [-10.92,-8.77,-.69,1.54,4.72,5.55],
-    [-11.57,-8.15,-.69,-.13,4.72,5.98],
-    [-8.08,-5.98,-.69,-.11,4.72,6.97],
+    [-11.54,-10.96,-.66,-.13,4.72,5.33],
+    [-8.73,-8.15,-.66,-.13,4.72,5.33],
+    [-8.08,-5.98,-.69,-.042,4.72,6.97],
     [-12.63,-12.,-.54,1.84,4.72,5.54],
-    [-6.84,-5.49,4.06,5.38,4.72,5.28],
+    [-6.84,-5.49,4.222,5.38,4.72,5.28],
     [-11.25,-6.94,3.78,3.86,4.49,5.72],
     [-7.02,-6.94,3.8,5.38,4.49,5.72],
-    [-9.71,-8.19,2.32,3.20,1.54,2.24],
-    [-6.06,-5.49,2.24,3.75,1.54,2.34],
-    [-9.11,-6.18,-5.35,-4.75,.94,3.39],
-    [-9.35,-6.82,-1.60,-1.07,.94,3.39],
-    [-12.61,-11.65,-5.35,-1.07,.94,3.54],
+    [-6.056,-5.49,2.24,3.75,1.54,2.095],
+    [-6.01,-5.557,3.414,3.606,2.095,2.335],
+    [-9.105,-6.67,-5.35,-4.78,.94,3.39],
+    [-9.24,-9.17,-4.83,-4.76,.94,3.41],
+    [-6.255,-6.18,-4.83,-4.76,.94,3.41],
+    [-9.33,-6.825,-1.563,-1.07,.94,3.39],
+    [-12.61,-11.707,-4.909,-1.51,.94,1.908],
+    [-12.61,-12.20,-4.92,-1.50,1.908,3.13],
+    [-12.61,-11.707,-4.909,-1.51,3.04,3.135],
+    [-12.415,-12.00,-4.74,-1.71,3.135,3.54],
+    [-4.806,-4.611,-5.03,-4.929,.94,3.6],
+    [-4.806,-4.611,-1.49,-1.412,.94,3.6],
+    [-5.948,-5.73,-3.96,-2.46,3.237,3.382],
     [-4.41,-.36,-5.28,-5.10,-.1,1.12],
     [-4.41,-.36,-1.31,-1.12,-.1,1.04],
     [-3.49,-3.27,-.82,-.11,1.38,2.58],
     [-3.49,-3.27,1.36,5.48,1.38,2.58],
     [-5.31,-3.27,-.82,-.64,1.38,2.58],
     [-5.31,-3.27,5.30,5.48,1.38,2.58],
+    [-3.57,-3.19,-.894,-.515,1.54,4.33],
     [-3.57,-3.19,-.41,-.03,1.54,4.33],
     [-3.57,-3.19,1.29,1.68,1.54,4.33],
     [-3.57,-3.19,3.37,3.75,1.54,4.33],
     [-3.57,-3.19,5.17,5.52,1.54,4.33]
 ]
+# Distinct floor plans and visibility silhouettes for the three houses.
+# Values from the three furniture sets in houses_rooms and houses_upper.
+const ROOM_SOLIDS={
+    "home_blue":[
+        [-9.71,-8.19,2.32,3.20,1.54,2.02],
+        [-7.765,-7.335,-.608,-.181,2.18,2.85],
+        [-10.926,-8.764,-.69,1.56,4.72,5.385],
+        [-10.918,-8.77,-.69,-.438,5.385,5.96]
+    ],
+    "home_yellow":[
+        [-9.71,-8.19,2.32,3.20,1.54,2.266],
+        [-12.63,-11.856,-.605,.504,2.428,3.654],
+        [-10.73,-7.139,-.652,-.25,2.962,3.922],
+        [-10.73,-8.963,-.61,1.007,4.72,5.635],
+        [-10.316,-9.375,1.085,1.523,4.72,5.265]
+    ],
+    "home_rose":[
+        [-9.71,-8.19,2.32,3.20,1.54,2.10],
+        [-10.90,-8.792,-.632,.415,4.72,5.345],
+        [-10.88,-8.81,-.632,-.118,5.345,5.826],
+        [-10.735,-8.955,.884,1.499,4.72,5.16]
+    ]
+}
 const DINER_SOLIDS=[
     [2.26,2.43,-8.14,-5.827,-.2,4.21],
     [2.26,2.43,-3.987,8.14,-.2,4.21],
@@ -145,12 +217,17 @@ const DINER_SOLIDS=[
     [10.05,10.29,-8.2,8.2,-.2,4.21],
     [1.50,2.52,-7.207,-5.827,-.2,4.07],
     [1.50,2.52,-3.987,-2.607,-.2,4.07],
+    [2.50,2.675,-5.973,-5.867,1.16,3.84],
+    [2.50,2.675,-3.947,-3.841,1.16,3.84],
     [1.53,2.71,-5.827,-3.987,3.86,4.07],
-    [2.4,3.85,-2.60,6.50,1.16,2.52],
-    [3.36,10.05,-7.90,-6.44,1.16,2.52],
-    [3.36,10.05,6.44,7.90,1.16,2.52],
-    [7.10,8.75,-3.68,4.62,1.16,2.28],
-    [6.36,7.10,-3.37,4.32,1.16,2.02]
+    [2.45,3.866,-2.60,6.50,1.16,1.963],
+    [3.36,10.05,-7.90,-6.419,1.16,1.963],
+    [3.36,10.05,6.419,7.90,1.16,1.963],
+    [7.10,8.75,-3.53,4.47,1.16,2.28],
+    [7.286,8.564,-3.683,4.623,1.16,2.28],
+    [7.632,8.304,-3.14,-2.08,2.28,2.884],
+    [7.88,8.39,-1.21,-.407,2.28,2.77],
+    [6.873,7.11,-3.404,4.293,1.16,1.499]
 ]
 const DOOR=.63
 const DRIVE=-3.215
@@ -242,6 +319,7 @@ class Lot:
         if p.y< -1.:
             if p.x> -4.25:return INF
             if p.x> -4.65:return 3.43
+            if absf(p.x+5.839)<.109 and absf(p.y-DRIVE)<.746:return 3.239
             return 3.55 if p.x> -7.65 else 4.15
         if p.x> -3.2:return INF
         if p.x> -5.31:return 4.07
@@ -312,7 +390,22 @@ func register_building(obj:Node3D,kind:String,camera_radius:float):
     if lot.diner:lot.walk_start=-lot.walk_start
     for b in (DINER if lot.diner else HOME):
         lot.path(b.x,b.y,b.z,b.w)
+    var objects:Array=DINER_SOLIDS.duplicate() if lot.diner else HOUSE_SOLIDS.duplicate()
     if lot.diner:
+        # Tops are low enough to see across. Only the upholstered backs
+        # and the individual stool seats reach into the sight line.
+        for booth in [-1.481,.801,3.083,5.365]:
+            for side in [-1.,1.]:
+                var seat=booth+.998*side
+                objects.append([2.48,3.852,seat-.111,seat+.111,1.963,2.52])
+        for side in [-1.,1.]:
+            for booth in [4.474,6.732,8.99]:
+                for offset in [-.998,.998]:
+                    var seat=booth+offset
+                    objects.append([seat-.111,seat+.111,7.12*side-.691,7.12*side+.691,1.963,2.52])
+        for i in 8:
+            var stool=-3.03+.995*i
+            objects.append([6.382,6.884,stool-.25,stool+.25,1.16,2.02])
         lot.path(lot.walk_start,.015,CAFE-.86,CAFE+.86)
         lot.bounds=Rect2(lot.walk_start-.4,-8.6,11.-lot.walk_start,17.2)
         entries.append(lot.world(-.57,CAFE,-.125*CAFE))
@@ -327,6 +420,23 @@ func register_building(obj:Node3D,kind:String,camera_radius:float):
         homes.append(lot)
         for b in UPPER:
             lot.upper_paths.append(Rect2(b.x,b.z,b.y-b.x,b.w-b.z))
+        objects.append_array(ROOM_SOLIDS[kind])
+        if kind=="home_yellow":
+            # The piano is narrower than the bed, with a separate stool.
+            lot.upper_paths.append(Rect2(-11.305,.24,.205,1.701))
+            lot.upper_paths.append(Rect2(-8.596,.325,.215,1.616))
+            lot.upper_paths.append(Rect2(-11.11,1.38,.425,.56))
+            lot.upper_paths.append(Rect2(-9.008,1.38,.42,.56))
+        elif kind=="home_rose":
+            lot.upper_paths.append(Rect2(-11.29,.797,.185,1.145))
+            lot.upper_paths.append(Rect2(-8.58,.797,.195,1.145))
+        if kind!="home_yellow":lot.path(-11.51,-11.208,-.259,.293)
+        for i in 6:
+            var x0=STAIR_TOP+.012+.517*i
+            objects.append([x0,x0+.514,3.767,4.413,1.54,4.048-.387*i])
+        for y0 in [.73,3.94]:
+            objects.append([-12.63,-12.474,y0-.92,y0+.92,5.401,5.498])
+            objects.append([-5.646,-5.49,y0-.92,y0+.92,5.401,5.498])
         lot.panes.append(Pane.new(Vector2(-5.4,3.54),Vector2.RIGHT,2.513,2.166,4.14,true))
         for cx in [-7.27,-10.984]:
             lot.panes.append(Pane.new(Vector2(cx,5.47),Vector2.DOWN,1.466,2.338,3.858))
@@ -339,12 +449,8 @@ func register_building(obj:Node3D,kind:String,camera_radius:float):
             lot.panes.append(Pane.new(Vector2(cx,5.47),Vector2.DOWN,1.56,5.47,7.02))
         lamps.append(lot.world(-9.03,1.98,7.15))
         lamps.append(lot.world(-8.64,4.59,7.20))
-        if kind=="home_yellow":
-            var fridge=AABB(Vector3(-12.63,.019,2.428),Vector3(.774,.483,1.226))
-            lot.solids.append(fridge)
-            lot.camera_boxes.append(fridge.grow(camera_radius))
-        lot.path(-.02,lot.walk_start,.30,.96)
-        lot.path(-.02,lot.walk_start,-4.545,-1.885)
+        lot.path(-.02,lot.walk_start,.227,1.036)
+        lot.path(-.02,lot.walk_start,-4.704,-1.714)
         lot.bounds=Rect2(-13.15,-5.95,lot.walk_start+13.55,11.9)
         for fy in [DOOR,DRIVE]:
             var px=lot.bridge+1.57 if cross_road else .63
@@ -355,7 +461,7 @@ func register_building(obj:Node3D,kind:String,camera_radius:float):
         cases.append(lot.world(-10.4,-3.22,.94))
         for lamp in [Vector3(-7.36,1.03,4.06),Vector3(-10.48,3.25,4.06),Vector3(-5.839,-3.21,3.15),Vector3(-9.8,-3.21,3.66)]:
             lamps.append(lot.world(lamp.x,lamp.y,lamp.z))
-    for box in (DINER_SOLIDS if lot.diner else HOUSE_SOLIDS):
+    for box in objects:
         var shape=AABB(Vector3(box[0],box[2],box[4]),Vector3(box[1]-box[0],box[3]-box[2],box[5]-box[4]))
         lot.solids.append(shape)
         lot.camera_boxes.append(shape.grow(camera_radius))
@@ -376,11 +482,12 @@ func lot_for(pt:Vector2):
     return null
 
 func advance(at:Vector2,next:Vector2,level:int)->int:
+    if at.y< -103.:return harbor.threshold(at,next,level)
     var lot=lot_for(at)
     if not lot or lot.diner:return level
     var p=lot.inverse*at
     var q=lot.inverse*next
-    if minf(p.y,q.y)<4.199 or maxf(p.y,q.y)>4.951:return level
+    if minf(p.y,q.y)<4.249 or maxf(p.y,q.y)>4.951:return level
     if level==0 and p.x>=STAIR_TOP-.0001 and q.x<=STAIR_TOP:return 1
     if level==1 and p.x<=STAIR_TOP+.0001 and q.x>STAIR_TOP:return 0
     return level
@@ -404,6 +511,7 @@ func project(pt:Vector2,street_limit:Vector2,level=0)->Vector2:
     return best
 
 func entry_for(pt:Vector2)->Vector3:
+    if pt.y<=-76.:return harbor.GATE
     var group=cells.get(key(pt))
     if group!=null:
         for lot:Lot in group:
@@ -428,6 +536,8 @@ func ground(pt:Vector2,street_y:float,level=0)->float:
     return street_y
 
 func overhead(pt:Vector2,level=0)->float:
+    if level==harbor.LAB:return -3. if pt.y> -106.45 else -2.60
+    if pt.y<=-76.:return harbor.ceiling(pt)
     var group=cells.get(key(pt))
     if group!=null:
         for lot:Lot in group:

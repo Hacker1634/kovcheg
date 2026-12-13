@@ -62,6 +62,16 @@ func prime_scene(street):
     camera.look_at(lot.world(-6.46,1.02,5.51),Vector3.UP)
     street.update_lights()
     await RenderingServer.frame_post_draw
+    # Compile the bay, moving foliage, glass and interior passes before
+    # play. The pilot and all simulation state stay at the spawn point.
+    camera.position=Vector3(0.,-6.7,-88.)
+    camera.look_at(Vector3(0.,-3.,-109.))
+    street.update_lights()
+    await RenderingServer.frame_post_draw
+    camera.position=Vector3(-4.,-4.16,-112.2)
+    camera.look_at(Vector3(2.,-4.,-114.))
+    street.update_lights()
+    await RenderingServer.frame_post_draw
     camera.transform=start
     street.update_lights()
     street.set_process(true)
@@ -79,3 +89,4 @@ func set_suspended(args):
             if street.gestures:street.gestures.taps.clear()
     AudioServer.set_bus_mute(0,true if paused else previous_mute)
     get_tree().paused=paused
+    RenderingServer.render_loop_enabled=not paused

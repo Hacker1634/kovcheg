@@ -2,13 +2,13 @@ extends Node3D
 ## Training round. Positions are (x, z) in metres, shared with the street controller.
 enum State { ROAM, APPROACH, FINAL, WON, LOST }
 const CROSS=Vector2(0.,-30.)
-const FIELD=Vector2(0.,-18.)
-const OPEN_RADIUS=59.
+const FIELD=Vector2(0.,-48.)
+const OPEN_RADIUS=92.
 const END_RADIUS=3.45
 const HOLD=3.
 const REACH=2.12
-const GRACE=20.
-const FIRST=80.
+const GRACE=50.
+const FIRST=120.
 const LAST=60.
 var hero
 var street
@@ -32,6 +32,11 @@ var kits=0
 var count=0
 var opened_revision=0
 var active_drops=[]
+var animating=[]
+var by_entry={}
+var guide_revision=-1
+var available_doors={}
+var no_cases=[]
 var progress=0.
 var center=FIELD
 var radius=OPEN_RADIUS
@@ -47,12 +52,17 @@ var flash=0.
 var wall:MeshInstance3D
 var ring:MeshInstance3D
 var lamp=OmniLight3D.new()
+var rescue=preload("res://rescue.gd").new()
 var hud=preload("res://circle_hud.gd").new()
 
 func setup(world):
     hero=world.pilot
     street=world
     hero.interiors.finish_cases()
+    var coatings={}
+    for key in ["Shell","Lid"]:
+        var path="res://art/coating_"+key+".res"
+        if ResourceLoader.exists(path):coatings[key]=load(path)
     for i in hero.interiors.cases.size():
         var pos=hero.interiors.cases[i]
         var model=street.place("cache",pos.x,-pos.z)
@@ -61,17 +71,22 @@ func setup(world):
         model.basis=Basis(Vector3.UP,deg_to_rad(hero.interiors.case_yaws[i]))
         for part in model.get_children():
             if part is MeshInstance3D:
+                if coatings.has(str(part.name)):part.mesh=coatings[str(part.name)]
                 part.visibility_range_end=16. if street.mobile else 26.
                 part.visibility_range_end_margin=2.
         hero.cases.append(Vector2(pos.x,pos.z))
         var pair=[Item.new(self,model.get_node("Medkit"),false),Item.new(self,model.get_node("Shield"),true)]
         drops.append_array(pair)
         cases.append({"mesh":model,"lid":model.get_node("Lid"),"items":pair,"age":-1.,"entry":hero.interiors.entry_for(hero.cases.back())})
+        var entry=cases.back().entry
+        if not by_entry.has(entry):by_entry[entry]=[]
+        by_entry[entry].append(i)
     for side in [-1.,1.]:
         for offset in [-4.44,-1.96,0.,1.96,4.44]:
             var key="worksign" if offset==0. else "barricade"
             put(key,side*(hero.interiors.CROSS.end.x+.75),-30.+offset,-90.*side)
-        var z=hero.interiors.MAIN.end.y+.75 if side>0. else hero.interiors.MAIN.position.y-.75
+        if side<0.:continue
+        var z=hero.interiors.MAIN.end.y+.75
         for offset in [-6.25,-3.75,-1.25,1.25,3.75,6.25]:
             put("barricade",offset,z,180. if side>0. else 0.)
     wall=ribbon(false)
@@ -100,6 +115,8 @@ func setup(world):
     melee.setup(self)
     add_child(bots)
     bots.setup(self)
+    add_child(rescue)
+    rescue.setup(self)
     street.add_child(hud)
     hud.setup(self)
     reset()
@@ -138,6 +155,7 @@ func set_ribbon(node,point,r):
     node.mesh.material.set_shader_parameter("radius",r)
 
 func reset():
+    rescue.reset()
     melee.reset()
     arena.reset()
     bots.reset()
@@ -151,6 +169,7 @@ func reset():
     state=State.ROAM
     opened_revision+=1
     active_drops.clear()
+    animating.clear()
     elapsed=0.
     progress=0.
     hint_time=0.
@@ -186,6 +205,7 @@ func sync():
     if done():
         street.selector.pinned=false
         street.selector.peek=0.
+    rescue.guide(hero.at)
     exit_point=hero.interiors.entry_for(hero.at)
     nearest=-1
     supply_door=Vector2.INF
@@ -194,32 +214,42 @@ func sync():
     var entrance_distance=INF
     var door_target=Vector3.INF
     var ground_y=hero.ground(hero.at,hero.level_id) if exit_point.is_finite() else 0.
-    for i in cases.size():
+    var candidates=by_entry.get(exit_point,no_cases)
+    for i in candidates:
         if cases[i].age>=0. or hero.interiors.case_levels[i]!=hero.level_id:continue
-        if exit_point!=cases[i].entry:
-            if guide and nearest<0 and (exit_point==Vector3.INF or supply_door==Vector2.INF):
-                # Guide to an entrance from the street, or out of a cleared
-                # room. Never allow interaction through a nearby wall.
-                var door=cases[i].entry if exit_point==Vector3.INF else exit_point
-                var p=Vector2(door.x,door.z)
-                var d=hero.at.distance_squared_to(p)
-                if d<entrance_distance:
-                    entrance_distance=d
-                    door_target=door
-                    supply_door=p
-            continue
         if absf(cases[i].mesh.position.y-ground_y)>.84:continue
         var distance=hero.at.distance_squared_to(hero.cases[i])
         if distance>=best:continue
         best=distance
         nearest=i
-    if nearest>=0:supply_door=Vector2.INF
-    elif supply_door!=Vector2.INF and entrance_distance<2.25:
+    if guide and nearest<0:
+        # Keep the first unopened case per entrance in the original order.
+        # Only the player or a bot opening a case or reset invalidates it.
+        if guide_revision!=opened_revision:
+            guide_revision=opened_revision
+            available_doors.clear()
+            for i in cases.size():
+                if cases[i].age>=0.:continue
+                var floor_id=hero.interiors.case_levels[i]
+                if not available_doors.has(floor_id):available_doors[floor_id]={}
+                available_doors[floor_id][cases[i].entry]=true
+        for door in available_doors.get(hero.level_id,no_cases):
+            if door==exit_point:continue
+            if exit_point.is_finite():
+                supply_door=Vector2(exit_point.x,exit_point.z)
+                break
+            var point=Vector2(door.x,door.z)
+            var d=hero.at.distance_squared_to(point)
+            if d<entrance_distance:
+                entrance_distance=d
+                door_target=door
+                supply_door=point
+    if entrance_distance<2.25:
         # The registered entrance sits just outside the threshold. Point
         # farther in as the player arrives so the marker never stalls there.
         if exit_point==Vector3.INF:
             var idx=hero.interiors.entries.find(door_target)
-            supply_door+=hero.interiors.inwards[idx]*2.1
+            if idx>=0:supply_door+=hero.interiors.inwards[idx]*2.1
     nearby=null
     best=INF
     for item in active_drops:
@@ -245,6 +275,9 @@ func sync():
         elif waiting and (nearest<0 or home.stairs(local)):
             stairs_hint="Поднимитесь на второй этаж"
             supply_door=home.transform*(Vector2(-11.85,4.57) if local.y>4.1 else Vector2(-6.48,4.57))
+    if hero.level_id==2:
+        rescue.task="Осмотрите хранилище" if nearest>=0 else "Вернитесь на палубу"
+        if nearest<0:supply_door=hero.interiors.harbor.LAB_DOOR
     if nearby!=null:supply_door=Vector2.INF
     hud.queue_redraw()
 
@@ -292,6 +325,9 @@ func take(item):
 
 func interact():
     if done() or not visible:return
+    if rescue.can_signal:
+        rescue.activate()
+        return
     if nearby!=null:
         take(nearby)
         return
@@ -313,6 +349,7 @@ func open_at(id,opener):
     var c=cases[id]
     if c.age>=0. or hero.interiors.case_levels[id]!=opener.level_id:return
     c.age=0.
+    animating.append(c)
     opened_revision+=1
     lamp.global_position=c.mesh.to_global(Vector3(0.,.79,.07))
     lamp.show()
@@ -379,8 +416,11 @@ func heal():
     note("+%d к здоровью"%ceili(restored))
 
 func show_loot(dt):
-    for c in cases:
-        if c.age<0. or c.age>=1.61:continue
+    for index in range(animating.size()-1,-1,-1):
+        var c=animating[index]
+        if c.age>=1.61:
+            animating.remove_at(index)
+            continue
         c.age+=dt
         var t=c.age
         var open=smoothstep(.04,.44,t)
@@ -411,6 +451,7 @@ func step(dt):
     sync()
     if not visible:return
     if not done():
+        rescue.step(dt)
         windows.step(dt)
         if windows.vaulting:hero.follow(dt,false)
         arena.update(dt)
@@ -457,12 +498,29 @@ func step(dt):
         if health<=0.:end_round(false)
 
 # Route the player through the junction instead of pointing through a building.
+func guiding():
+    return hero.level_id!=2 and rescue.active and not rescue.sent and not outside and (not playing() or elapsed<GRACE)
+
 func waypoint():
+    if hero.level_id==2 and (playing() or nearest<0):return hero.interiors.harbor.LAB_DOOR
+    if guiding():return rescue.dest
     if hero.level_id==1 and supply_door.is_finite():return supply_door
     if state==State.ROAM:
         if nearest>=0:return hero.cases[nearest]
         if supply_door!=Vector2.INF:return supply_door
         return hero.at
+    if exit_point==hero.interiors.harbor.GATE:
+        var p=hero.at
+        var side=-1. if p.x<0. else 1.
+        if p.y> -96.5:
+            return Vector2(0.,-94.) if absf(p.x)>4.95 else Vector2(0.,-73.)
+        if p.y> -102. or (absf(absf(p.x)-18.)<1.6 and p.y>=-105.):
+            return Vector2(18.*side,-94.)
+        var h=hero.ground(p)
+        if h> -2.251:
+            if h> -2.24 or p.x<= -7.5:return Vector2(-14.,-114.)
+            return Vector2(-10.,-107.7) if p.y> -114. else Vector2(-10.,-120.4)
+        return Vector2(18.*side,-104.) if p.y> -108. else Vector2(21.*side,-104.)
     if exit_point!=Vector3.INF:return Vector2(exit_point.x,exit_point.z)
     if absf(hero.at.y-CROSS.y)>4.4 and absf(target.x)>7.:return Vector2(clampf(hero.at.x,-4.,4.),CROSS.y)
     return target

@@ -25,22 +25,29 @@ void vertex(){
 }
 void fragment(){
     vec2 p=UV*(diner?1.32:1.04);
-    vec3 chips=texture(stone,p).rgb;
-    vec3 s=texture(aggregate,p).rgb;
-    vec3 n=texture(pits,p).rgb;
+    // Keep the gradients continuous across material boundaries. A pure
+    // timber or plaster pixel only needs one set of texture lookups.
+    vec2 st=UV*vec2(.89,1.26);
+    vec2 dx=dFdx(p), dy=dFdy(p);
+    vec2 sx=dFdx(st), sy=dFdy(st);
     vec3 dye=diner?pigment:COLOR.rgb;
-    float grain_tone=0.;
-    float rough=.58+.33*s.g;
-    float ao=.57+.43*s.r;
-    float stone_tone=clamp(.17+1.23*dot(chips,vec3(.31,.48,.21)),.44,1.22);
-    if(!diner){
-        vec2 st=UV*vec2(.89,1.26);
-        vec3 rings=texture(grain,st).rgb;
-        vec3 arm=texture(polish,st).rgb;
+    vec3 n=vec3(0.);
+    float rough=0.,ao=0.,stone_tone=0.,grain_tone=0.;
+    if(timber<1.){
+        vec3 chips=textureGrad(stone,p,dx,dy).rgb;
+        vec3 s=textureGrad(aggregate,p,dx,dy).rgb;
+        n=textureGrad(pits,p,dx,dy).rgb;
+        rough=.58+.33*s.g;
+        ao=.57+.43*s.r;
+        stone_tone=clamp(.17+1.23*dot(chips,vec3(.31,.48,.21)),.44,1.22);
+    }
+    if(timber>0.){
+        vec3 rings=textureGrad(grain,st,sx,sy).rgb;
+        vec3 arm=textureGrad(polish,st,sx,sy).rgb;
         grain_tone=clamp(.603+2.18*rings.r+1.85*rings.g,.58,1.24);
         rough=mix(rough,.355+.432*arm.g,timber);
         ao=mix(ao,.66+.34*arm.r,timber);
-        n=mix(n,texture(fibres,st).rgb,timber);
+        n=mix(n,textureGrad(fibres,st,sx,sy).rgb,timber);
     }
     ALBEDO=dye*mix(stone_tone,grain_tone,timber)*(OUTPUT_IS_SRGB?.85:1.);
     ROUGHNESS=rough;

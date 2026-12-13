@@ -66,6 +66,9 @@ var scored=0
 var age=0.
 var defeated=0.
 var tint=[]
+const DISTANT=preload("res://art/suit_range.res")
+var costume:MeshInstance3D
+var full_suit:Mesh
 var fire_count=0
 
 func ground(p,level=level_id):return pilot.ground(p,level)
@@ -89,6 +92,10 @@ func setup(owner_game,n):
             m.material_override.set_shader_parameter("team",COLORS[n])
             tint.append(m.material_override)
             m.lod_bias=.52 if g.street.mobile else .91
+            if world.trim_poses and m.name=="char1":
+                costume=m
+                full_suit=m.mesh
+                costume.mesh=DISTANT
     if n!=2:
         var anchor=BoneAttachment3D.new()
         actor.rig.add_child(anchor)
@@ -112,6 +119,16 @@ func setup(owner_game,n):
         add_child(player)
         audio.append(player)
 
+func update_costume(cam:Camera3D,cutoff:float):
+    if not costume:return
+    # The distant mesh keeps the very same index levels and attributes.
+    # Start beyond the last close-up transition and leave room for turns.
+    var depth=(cam.position-actor.position-Vector3.UP).dot(cam.basis.z)
+    if costume.mesh==DISTANT:
+        if depth<cutoff:costume.mesh=full_suit
+    elif depth>cutoff+2.:
+        costume.mesh=DISTANT
+
 func shutdown():
     target=null
     tracking=null
@@ -132,6 +149,7 @@ func spawn(p,first_case):
     shield=0.
     age=0.
     hurt=0.
+    for mat in tint:mat.set_shader_parameter("impact",0.)
     alive=true
     defeated=0.
     show()
@@ -527,8 +545,9 @@ func step(dt):
             if defeated<=0.:hide()
         return
     age+=dt
-    hurt=maxf(0.,hurt-dt)
-    for mat in tint:mat.set_shader_parameter("impact",smoothstep(.0,.31,hurt))
+    if hurt>0.:
+        hurt=maxf(0.,hurt-dt)
+        for mat in tint:mat.set_shader_parameter("impact",smoothstep(.0,.31,hurt))
     wait=maxf(0.,wait-dt)
     memory=maxf(0.,memory-dt)
     move_time-=dt

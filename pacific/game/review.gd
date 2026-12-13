@@ -220,13 +220,14 @@ func check_roads():
     expect(hero.at.x<5.4 and hero.at.x>5.1,"Truck boundary")
     # Reach all four ends from the middle, including both former end stops.
     var junction=Vector2(0.,-30.)
-    for finish in [Vector2(0.,-70.),Vector2(0.,34.),Vector2(-52.,-30.),Vector2(52.,-30.)]:
+    for finish in [Vector2(0.,-97.35),Vector2(0.,34.),Vector2(-52.,-30.),Vector2(52.,-30.)]:
         hero.home()
         hero.at=junction
         hero.virtual=junction.direction_to(finish)
         hero.virtual_dash=true
         tick(ceili(junction.distance_to(finish)/6.6*60.)+20)
         expect(hero.at.distance_to(finish)<.01,"Unreachable exit "+str(finish))
+        if finish.y< -76.:continue
         var barrier=finish+hero.virtual*.75
         var foot=Vector3(barrier.x,hero.ground(barrier),barrier.y)
         var lateral=absf(finish.x)>30.
@@ -234,10 +235,10 @@ func check_roads():
         if lateral:
             expect(hero.blocked(foot+Vector3.UP*1.6) and not hero.blocked(foot+Vector3.UP*1.6+Vector3.BACK*2.),"Sign height")
     for side in [-1.,1.]:
-        for z in [-24.,-36.]:
+        for z in [-22.5,-37.5]:
             var sidewalk=hero.ground(Vector2(6.*side,z))-hero.ground(Vector2(0.,z))
             expect(absf(sidewalk-.154)<.001,"Sidewalk height")
-            var corner=Vector2(15.*side,z)
+            var corner=Vector2((33.2 if z> -30. else 38.1)*side,z)
             expect(hero.clamp_obstacles(corner).distance_to(corner)>1.3,"Entered a yard")
             expect(hero.blocked(Vector3(corner.x,1.,corner.y)),"Camera entered a yard")
         for x in [6.,12.,31.]:
@@ -337,7 +338,7 @@ func check_supplies():
     var nav=preload("res://routes.gd").new()
     nav.setup(hero)
     var start=hero.at
-    expect(hero.interiors.cases.size()==64 and hero.cases.size()==64 and g.cases.size()==64,"Supply count")
+    expect(hero.interiors.cases.size()==75 and hero.cases.size()==75 and g.cases.size()==75,"Supply count")
     for pass_id in 2:
         var residential={}
         var upstairs=0
@@ -350,7 +351,7 @@ func check_supplies():
             var msg="case "+str(i)
             expect(c.age<0. and is_zero_approx(c.lid.rotation.x),"Not reset "+msg)
             expect(c.mesh.global_position.is_equal_approx(hero.interiors.cases[i]),"Model mismatch "+msg)
-            expect(c.entry.is_finite() and c.entry==hero.interiors.entry_for(p) and hero.interiors.overhead(p)<INF,"Outdoor "+msg)
+            expect(c.entry.is_finite() and c.entry==hero.interiors.entry_for(p) and (hero.interiors.overhead(p)<INF or (p.y<=-76. and c.entry==hero.interiors.harbor.GATE)),"Outdoor "+msg)
             for other in i:expect(c.mesh.position.distance_to(g.cases[other].mesh.position)>2.,"Overlapping "+msg)
             for pair in world.buildings:
                 var local=pair[0].to_local(c.mesh.global_position)
@@ -382,10 +383,10 @@ func check_supplies():
             if pass_id==0:g.interact()
         expect(upstairs==19 and garage==19 and diner==2 and residential.size()==19 and residential.values().count(2)==5 and residential.values().count(1)==14,"Wrong indoor distribution")
         if pass_id==0:
-            expect(g.count==64 and g.state==g.State.ROAM,"Not all supplies can open during warm-up")
+            expect(g.count==75 and g.state==g.State.ROAM,"Not all supplies can open during warm-up")
             g.show_loot(1.5)
         button(KEY_BACKSPACE)
-    print("SUPPLY_CHECK 24 residential | 19 upper | 19 garage | 2 diner | 64 reachable before and after restart")
+    print("SUPPLY_CHECK 24 residential | 19 upper | 19 garage | 2 diner | 9 port | 2 seed bank | 75 reachable before and after restart")
 
 func check_upper():
     var g=world.matchplay
@@ -438,6 +439,69 @@ func check_upper():
         button(KEY_BACKSPACE)
     print("UPPER_CHECK continuous climb | upper loot | slab separation | descent | reset")
 
+func check_ark():
+    var g=world.matchplay
+    var harbor=hero.interiors.harbor
+    var pilot_routes=preload("res://routes.gd").new()
+    pilot_routes.setup(hero)
+    for side in [-1.,1.]:
+        hero.home()
+        hero.at=Vector2(0.,-73.)
+        var marks=[Vector2(0,-94.),Vector2(side*18.,-94.),Vector2(side*18.,-104.),
+            Vector2(side*20.8,-104.),Vector2(side*20.8,-114.),Vector2(side*12.25,-114.)]
+        if side>0.:
+            marks.append_array([Vector2(12.,-107.68),Vector2(-12.23,-107.68),Vector2(-12.23,-114.)])
+        marks.append(Vector2(3.42,-114.))
+        for end in marks:
+            var start=hero.at
+            var total=ceili(start.distance_to(end)/.075)
+            for i in range(1,total+1):
+                var p=start.lerp(end,float(i)/total)
+                var level=hero.interiors.advance(hero.at,p,hero.level_id)
+                var actual=hero.clamp_obstacles(p,level)
+                expect(actual.distance_to(p)<.003 and level==0,"Gangway or staircase blocked at "+str(p))
+                expect(absf(hero.ground(actual)-hero.ground(hero.at))<.10,"Height jump at "+str(p))
+                hero.at=actual
+        hero.pose(0.,0.)
+        g.step(.02)
+        expect(g.rescue.can_signal and absf(hero.actor.position.y-harbor.HELM)<.01,"Unreachable beacon")
+        if world.gestures:tap_button(g.hud.action_rect().get_center())
+        else:button(KEY_E)
+        expect(g.rescue.sent and g.rescue.beacon.visible and g.shield==50.,"No radio signal")
+        button(KEY_E)
+        expect(g.shield==50.,"Duplicate beacon reward")
+        for i in 145:g.step(.1)
+        expect(g.rescue.arrived and g.rescue.boat.visible and absf(g.rescue.boat.position.x-32.55)<.02,"Rescue failed to dock")
+        button(KEY_BACKSPACE)
+        expect(not g.rescue.sent and not g.rescue.boat.visible and not g.rescue.beacon.visible,"Radio reset")
+    hero.level_id=harbor.LAB
+    hero.at=Vector2(3.42,-114.)
+    g.sync()
+    expect(not g.rescue.can_signal,"Beacon accessible through the laboratory ceiling")
+    hero.level_id=0
+    for x in [-8.,8.]:
+        var src=Vector2(0.,-104.)
+        var dest=Vector2(x,-113.)
+        var path=pilot_routes.path(src,dest,0,2)
+        expect(path.size()>=2,"No route into seed vault")
+        if path.is_empty():continue
+        var route_back=pilot_routes.path(path[-1],src,2,0)
+        expect(route_back.size()>=2 and route_back[-1].distance_to(src)<.02,"No return from seed vault")
+        hero.at=src
+        for line in [path,route_back]:
+            for end in line:
+                var start=hero.at
+                var total=ceili(start.distance_to(end)/.065)
+                for i in range(1,total+1):
+                    var p=start.lerp(end,float(i)/total)
+                    hero.level_id=hero.interiors.advance(hero.at,p,hero.level_id)
+                    hero.at=hero.clamp_obstacles(p,hero.level_id)
+                    expect(hero.at.distance_to(p)<.003 and absf(hero.ground(hero.at,hero.level_id)-harbor.LAB_FLOOR)<.02,"Seed vault floor mismatch")
+        expect(hero.level_id==0 and hero.at.distance_to(src)<.02,"Stuck under promenade")
+    hero.home()
+    g.reset()
+    print("ARK_CHECK 2 gangways | stairs | signal | rescue | seed vault | return | replay")
+
 func check_circle():
     var g=world.matchplay
     button(KEY_BACKSPACE)
@@ -447,6 +511,7 @@ func check_circle():
     button(KEY_E)
     expect(g.state==g.State.ROAM and g.count==0,"Out of range pickup")
     check_supplies()
+    check_ark()
     check_upper()
     # Reach the case, take the contents exactly once and test pause/reset.
     var demo=10
@@ -504,7 +569,7 @@ func check_circle():
     # Check damage at a fixed point on the street, independent of the room
     # used for the pickup test and its distance from the shrinking zone.
     hero.at=Vector2(0.,-7.)
-    for i in 872:g.step(.1)
+    for i in int((g.FIRST+7.2)*10.):g.step(.1)
     expect(g.outside and g.health<100. and g.shield==0. and g.health>0.,"Outside damage")
     var old=g.health
     button(KEY_H)
@@ -512,7 +577,7 @@ func check_circle():
     for i in 500:g.step(.1)
     expect(g.state==g.State.LOST and g.health==0.,"Loss")
     tap_button(g.hud.again_rect().get_center())
-    expect(g.state==g.State.ROAM and g.kits==0 and g.health==100. and items[0].model.visible and not items[0].mark.visible and is_zero_approx(g.cases[demo].lid.rotation.x),"Replay did not restore cases")
+    expect(g.state==g.State.ROAM and g.kits==0 and g.health==100. and not items[0].model.visible and not items[0].mark.visible and is_zero_approx(g.cases[demo].lid.rotation.x),"Replay did not restore cases")
     for rate in [30,60]:
         hero.at=hero.cases[1]+Vector2.RIGHT*1.5
         g.step(1./rate)
@@ -592,7 +657,7 @@ func check_arena():
     var a=g.arena
     var pad=g.hud.pulse
     button(KEY_BACKSPACE)
-    expect(hero.interiors.entries.size()==39 and g.cases.size()==64,"Accessible district")
+    expect(hero.interiors.entries.size()==39 and g.cases.size()==75,"Accessible district")
     for i in hero.interiors.cases.size():
         var pos=hero.interiors.cases[i]
         expect(absf(hero.ground(Vector2(pos.x,pos.z),hero.interiors.case_levels[i])-pos.y)<.03,"Floating interior case")
@@ -997,6 +1062,18 @@ func check_bots():
     expect(g.playing() and b.enabled and b.alive==5 and b.units.size()==5,"Rival round did not spawn five opponents")
     for bot in b.units:
         expect(bot.visible and bot.alive and bot.active<0 and bot.pickups==0,"Rival carried inventory into a new round")
+    # With both suit buffers, the material and skin must survive a swap.
+    if b.trim_poses:
+        var subject=b.units[0]
+        var suit=subject.costume
+        expect(suit!=null,"Missing rival suit mesh")
+        if suit:
+            var skin=suit.skin
+            var shader=suit.material_override
+            subject.update_costume(hero.cam,-1000.)
+            expect(suit.mesh==subject.DISTANT,"Missing distant suit")
+            subject.update_costume(hero.cam,1000.)
+            expect(suit.mesh==subject.full_suit and skin==suit.skin and shader==suit.material_override,"Broken close-up suit")
     # Let the real navigation, pickup animation and perception updates run on a fixed clock.
     var entered={}
     var climbed={}
@@ -1062,7 +1139,8 @@ func check_bots():
     # A player can open every lid in warm-up and leave loot on the floor.
     for i in g.cases.size():
         hero.level_id=hero.interiors.case_levels[i]
-        if hero.level_id:hero.at=hero.interiors.lot_for(hero.cases[i]).transform*Vector2(-7.52,1.66)
+        if hero.level_id==1:hero.at=hero.interiors.lot_for(hero.cases[i]).transform*Vector2(-7.52,1.66)
+        elif hero.level_id==2:hero.at=hero.cases[i]+Vector2.DOWN*1.35
         g.open_at(i,hero)
     hero.home()
     simulate(112)

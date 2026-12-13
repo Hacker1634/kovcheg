@@ -355,6 +355,23 @@ func set_look(value):
     for part in original:part.visible=not value
     for part in coastal:part.visible=value
 
+func suit_shadow(part:MeshInstance3D):
+    # Both sun cascades otherwise submit the full close-up suit. The caster
+    # inherits its transform and visibility from that suit, including when
+    # the wardrobe is switched. Only skin the vertices used by the depth
+    # indices. Sharing the main mesh animated all 184k vertices twice.
+    if not part.skin or part.get_node_or_null(part.skeleton)!=rig:return
+    var caster=MeshInstance3D.new()
+    caster.name="SuitShadow"
+    caster.mesh=preload("res://art/suit_depth.res")
+    caster.skin=part.skin
+    caster.skeleton=NodePath("../"+String(part.skeleton))
+    caster.extra_cull_margin=part.extra_cull_margin
+    caster.lod_bias=.32
+    caster.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+    part.add_child(caster,false,Node.INTERNAL_MODE_BACK)
+    part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
 func outfit():
     for m in body.find_children("*","MeshInstance3D",true,false):
         var suit=ShaderMaterial.new()
@@ -365,6 +382,8 @@ func outfit():
         m.material_override=suit
         m.extra_cull_margin=.65
         m.lod_bias=.86 if OS.has_feature("mobile") or "--mobile-test" in OS.get_cmdline_user_args() else 1.65
+        if OS.has_feature("web") or OS.has_feature("mobile") or "--web-test" in OS.get_cmdline_user_args() or "--mobile-test" in OS.get_cmdline_user_args():
+            suit_shadow(m)
 
     var socket=BoneAttachment3D.new()
     rig.add_child(socket)
@@ -516,18 +535,37 @@ func animate(dt:float,speed:float,bank:float,grade_f:float,grade_s:float,rise:fl
     neck_response=lerpf(neck_response,response,1.-exp(-dt*11.)) if dt>0. else 0.
     loot_time=minf(2.,loot_time+dt)
     var reach=smoothstep(.03,.46,loot_time)*(1.-smoothstep(.72,1.22,loot_time))*still*(1.-aim)
-    var walk_time=(phase+.48)*N
-    var run_time=phase*N
+    # All bones use the same pair of samples. Walk/jog and jog/sprint
+    # transitions never overlap, so a second pair is needed only in a blend.
+    var walking=running<1.
+    var rows:Array=gait if walking else (dash if sprint>=1. else jog)
+    var key_time:float=(phase+.48)*N if walking else phase*N
+    var key_index=floori(key_time)
+    var key_fraction=key_time-key_index
+    var first:Array=rows[key_index%N]
+    var second:Array=rows[(key_index+1)%N]
+    var blend:float=running if walking else sprint
+    var mixing=blend>0. and blend<1.
+    var blend_first
+    var blend_second
+    var blend_fraction=0.
+    if mixing:
+        var blend_rows:Array=jog if walking else dash
+        var run_time=phase*N
+        var run_index=floori(run_time)
+        blend_fraction=run_time-run_index
+        blend_first=blend_rows[run_index%N]
+        blend_second=blend_rows[(run_index+1)%N]
     var shift=Footwork.sample_at(travel_axis,2,phase) if motion>.001 else Vector4.ZERO
     for i in binds.size():
         var tr=neutral[i]
         if weight>.0005:
-            var moving=read_key(gait,walk_time,i) if running<1. else read_key(jog,run_time,i)
-            if running>0. and running<1.:
-                moving=moving.interpolate_with(read_key(jog,run_time,i),running)
-            if sprint>0.:
-                moving=moving.interpolate_with(read_key(dash,run_time,i),sprint)
-            tr=tr.interpolate_with(moving,weight)
+            var pose_a:Transform3D=first[i]
+            var moving=pose_a.interpolate_with(second[i],key_fraction)
+            if mixing:
+                var pose_b:Transform3D=blend_first[i]
+                moving=moving.interpolate_with(pose_b.interpolate_with(blend_second[i],blend_fraction),blend)
+            tr=moving if weight>=1. else tr.interpolate_with(moving,weight)
         if cut_blend>.001:
             var cut_pose=read_key(cut_rows,minf(turn_t,.9999)*(N-1),i)
             # A 90 degree cut crosses the support leg without a full stop.
@@ -709,7 +747,7 @@ func stance_step(motion:float,stride:float,side_weight:float):
         var low=minf((sole_axis*heel[1]).y,(sole_axis*(rig.get_bone_rest(toe[0])*toe[1])).y)
         var lift=(.054+.068*fast)*clearing*(.51+.49*key.y)
         var target=to_global(Vector3(x,.006-low+lift,z))
-        target.y+=clampf(controller.ground(Vector2(target.x,target.z))-position.y,-.16,.16)
+        target.y+=clampf(controller.ground(Vector2(target.x,target.z),controller.level_id)-position.y,-.16,.16)
         var foot=rig.to_global(ankle.origin)
         solve_leg(line,(target-foot)*motion,motion)
 
@@ -727,7 +765,7 @@ func pivot_steps():
         rig.set_bone_pose_rotation(line.z,(shin.basis.inverse()*sole).get_rotation_quaternion().normalized())
         var start=local_rig*rest.origin
         var target=to_global(turn*Vector3(-start.x,start.y+toe_roll,-start.z))
-        target.y=street.ground(Vector2(target.x,target.z))+start.y+toe_roll
+        target.y=street.ground(Vector2(target.x,target.z),street.level_id)+start.y+toe_roll
         var influence=smoothstep(.0,.105,absf(angle)+toe_roll*6.+absf(foot_turn.waist))
         solve_leg(line,target-rig.to_global(ankle.origin),influence,angle)
 
@@ -768,7 +806,7 @@ func lift_planted_sole():
     var penetration=0.
     for marker in soles:
         var foot=rig.global_transform*rig.get_bone_global_pose(marker[0])*marker[1]
-        penetration=maxf(penetration,street.ground(Vector2(foot.x,foot.z))+.002-foot.y)
+        penetration=maxf(penetration,street.ground(Vector2(foot.x,foot.z),street.level_id)+.002-foot.y)
     body.position.y+=minf(penetration,.042)
 
 func settle_feet(dt:float,rise:float,leap:float,running:float,motion:float):
@@ -781,8 +819,8 @@ func settle_feet(dt:float,rise:float,leap:float,running:float,motion:float):
         var toe=soles[side*2+1]
         var a=rig.global_transform*rig.get_bone_global_pose(heel[0])*heel[1]
         var b=rig.global_transform*rig.get_bone_global_pose(toe[0])*toe[1]
-        var ha=a.y-street.ground(Vector2(a.x,a.z))
-        var hb=b.y-street.ground(Vector2(b.x,b.z))
+        var ha=a.y-street.ground(Vector2(a.x,a.z),street.level_id)
+        var hb=b.y-street.ground(Vector2(b.x,b.z),street.level_id)
         var height=minf(ha,hb)
         var lateral=Vector2((a.x+b.x)*.5,(a.z+b.z)*.5)
         var contact=1.-smoothstep(.017,.085,height)
@@ -835,7 +873,7 @@ func settle_feet(dt:float,rise:float,leap:float,running:float,motion:float):
                 dy=maxf(dy,arc-height)
             if on_exit>0.:
                 correction*=smoothstep(.04,.75,weight)
-            var floor_delta=street.ground(lateral+correction)-street.ground(lateral)
+            var floor_delta=0. if correction.is_zero_approx() else clampf(street.ground(lateral+correction,street.level_id)-street.ground(lateral,street.level_id),-.27,.27)
             dy+=floor_delta
             if height+dy-floor_delta<.004:dy=.004-height+floor_delta
         var delta=Vector3(correction.x,dy,correction.y)

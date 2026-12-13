@@ -16,11 +16,11 @@ float edge(float d, float half_width){
     return 1.-smoothstep(half_width,half_width+.32,abs(d));
 }
 void fragment(){
-    vec2 v=(UV-.5)*118.;
-    float frame=box(v,vec2(52.9))-5.4;
-    vec2 p=v+vec2(0.,-18.);
-    float main=box(p-vec2(0.,-18.),vec2(7.05,52.));
-    float cross_st=box(p-vec2(0.,-30.), vec2(52.,4.7));
+    vec2 v=(UV-.5)*184.;
+    float frame=box(v,vec2(83.1))-8.4;
+    vec2 p=v+vec2(0.,-47.);
+    float main=box(p-vec2(.24,-20.63),vec2(8.08,54.63));
+    float cross_st=box(p-vec2(0.,-30.), vec2(52.,5.67));
     float road=min(main,cross_st);
     float curb=step(-1.6,main)*(1.-step(0.,main))*step(.05,cross_st);
     vec3 col=vec3(.052,.109,.147);
@@ -31,8 +31,12 @@ void fragment(){
     col+=.17*edge(road,.03);
     if(road<0. && abs(p.x)<5.2 && abs(p.y+30.)>6. && fract(p.y*.34)>.48)col+=vec3(.32,.23,.04)*edge(p.x,.07);
     if(box(p-vec2(6.88,-18.34),vec2(1.2,2.52))<.0)col=vec3(.6,.32,.2);
+    if(p.y> -75.26 && p.y< -62.14 && abs(p.x)<(p.y> -71.22?9.92:11.28))col=vec3(.29,.38,.43);
+    if(p.y< -76.)col=vec3(.029,.157,.23)+.019*sin(p.y*.82+p.x*.15);
     vec4 lots=texture(homes,UV);
     col=mix(col,lots.rgb,lots.a);
+    float beacon=distance(p,vec2(4.,-114.));
+    col=mix(col,vec3(.32,1.,.83),max(1.-smoothstep(1.1,2.1,beacon),edge(beacon-3.5,.56)));
     float d=distance(p,field.xy)-field.z;
     if(training){
     float target=distance(p,goal.xy)-goal.z;
@@ -44,7 +48,7 @@ void fragment(){
     float x=abs(dot(offset,vec2(-look.y,look.x)));
     float y=dot(offset,look);
     if(x<y*.6)col=mix(col,vec3(.97,.98,1.),.29*(1.-smoothstep(.0,13.,length(offset))));
-    float arrow=max(x+.46*y-2.5,-1.74-x*.44-y);
+    float arrow=max(x+.46*y-3.45,-2.36-x*.44-y);
     col=mix(col,vec3(.02,.05,.09),1.-smoothstep(.45,.86,arrow));
     col=mix(col,vec3(1.),1.-smoothstep(-.15,.22,arrow));
     col=mix(col,danger?vec3(1.,.42,.25):vec3(.65,.773,.83),edge(frame+.46,.12)*.77);

@@ -124,7 +124,7 @@ func press(pos):
     if g.done():
         if again_rect().has_point(pos):restart()
         return true
-    if (g.nearby!=null or g.close_enough()) and action_rect().get_center().distance_to(pos)<action_rect().size.x*.56:
+    if (g.rescue.can_signal or g.nearby!=null or g.close_enough()) and action_rect().get_center().distance_to(pos)<action_rect().size.x*.56:
         g.interact()
         return true
     if g.playing() and med_rect().has_point(pos):
@@ -213,7 +213,8 @@ func case_icon(p,col):
 
 func context_action():
     var item=matchplay.nearby
-    var collect=item!=null
+    var radio=matchplay.rescue.can_signal
+    var collect=item!=null and not radio
     var rect=action_rect()
     var c=rect.get_center()
     var r=73. if mobile else rect.size.x*.5
@@ -222,7 +223,12 @@ func context_action():
     draw_circle(c,r,Color("#081829ae"),true,-1.,true)
     draw_arc(c,r,0.,TAU,72,Color("#f6fbffad"),2.1,true)
     var p=c-Vector2(0,14)
-    if collect:
+    if radio:
+        draw_circle(p,4.2,MINT)
+        draw_line(p,p+Vector2(0,16),MINT,3.,true)
+        for radius in [11.,20.]:
+            for offset in [0.,PI]:draw_arc(p,radius,offset-.83,offset+.83,18,MINT,3.,true)
+    elif collect:
         # Lift an object from a shallow tray.
         draw_polyline(PackedVector2Array([p+Vector2(-19,7),p+Vector2(-19,15),p+Vector2(19,15),p+Vector2(19,7)]),white,3.,true)
         draw_line(p+Vector2(0,6),p+Vector2(0,-17),white,3.8,true)
@@ -247,7 +253,7 @@ func context_action():
         draw_rect(Rect2(p+Vector2(-4,-3),Vector2(8,8)),white)
         draw_polyline(PackedVector2Array([p+Vector2(-9,-9),p+Vector2(-9,-15),p+Vector2(9,-15),p+Vector2(9,-9)]),white,3.,true)
     if mobile and collect:matchplay.street.touch_layout.begin_draw(self,"loot",c)
-    label_at(c+Vector2(0,23),"Подобрать" if collect else "Открыть",20 if mobile else 17,white,true,true)
+    label_at(c+Vector2(0,23),"Маяк" if radio else ("Подобрать" if collect else "Открыть"),20 if mobile else 17,white,true,true)
     if mobile:matchplay.street.touch_layout.end_draw(self)
     if not mobile:
         var key=c-Vector2(0,r-1)
@@ -295,6 +301,11 @@ func objective():
     if not g.stairs_hint.is_empty() and not g.outside and not g.nearby:
         task=g.stairs_hint
         if not playing:title="БЭЙВЬЮ    /    "+("2 ЭТАЖ" if hero.level_id==1 else "ЛЕСТНИЦА")
+    if g.rescue.active and not g.outside and (not playing or g.elapsed<g.GRACE):
+        if not playing:title="КОВЧЕГ   /   "+g.rescue.where
+        task=g.rescue.task
+        if not g.rescue.can_signal and (g.close_enough() or g.nearby):task="Припасы рядом"
+        if not playing:w+=45
     if not g.street.selector.visible:
         plate(Rect2(pad,Vector2(w,h)),GLASS,13)
         var center=pad+Vector2(38,h*.5)
@@ -304,7 +315,7 @@ func objective():
             draw_arc(center,16.,0.,TAU,40,accent,2.6,true)
             draw_arc(center,9.,0.,TAU,36,accent,1.9,true)
             draw_circle(center,3.8,accent)
-            label_at(pad+Vector2(w-54,h*.5),"%02d:%02d"%[0,ceili(timer)],24,LETTER,true,true)
+            label_at(pad+Vector2(w-54,h*.5),"%02d:%02d"%[floori(ceili(timer)/60.),ceili(timer)%60],24,LETTER,true,true)
         label_at(pad+Vector2(73,h*.33),title,18 if mobile else 15,accent)
         label_at(pad+Vector2(73,h*.68),task,23 if mobile else 20,LETTER,false)
     if not playing:
@@ -347,13 +358,17 @@ func objective():
 
 func waypoint():
     var g=matchplay
-    var collect=not g.playing()
-    if collect and (g.close_enough() or (g.nearest==-1 and g.supply_door==Vector2.INF) or g.nearby!=null or g.arena.active>=0):return
+    var guiding=g.guiding()
+    var collect=not g.playing() or guiding
+    if g.rescue.active and hero.level_id!=2 and not g.playing() and g.rescue.sent:return
+    if g.rescue.can_signal:return
+    if guiding and (g.nearby or g.close_enough()):return
+    if not guiding and collect and (g.close_enough() or (g.nearest==-1 and g.supply_door==Vector2.INF) or g.nearby!=null or g.arena.active>=0):return
     if not collect and g.progress>0.:return
     var dest=g.waypoint()
     var d=hero.at.distance_to(dest)
     if not collect and d<4.2:return
-    var color=GOLD if collect else MINT
+    var color=MINT if guiding or not collect else GOLD
     var goal=Vector3(dest.x,hero.ground(dest,hero.level_id)+(1.34 if collect else 1.65),dest.y)
     var camera=hero.cam
     var pos=Vector2.ZERO
@@ -416,6 +431,7 @@ func result():
     if g.bots.enabled:
         text="Победа" if won else "Место  #%d"%(g.bots.alive+1)
         summary="Выбито  %d   ·   Ящиков  %d   ·   %d c"%[g.bots.kills,g.count,ceili(g.elapsed)]
+    if g.rescue.arrived:summary+="    ·    Спасено 12"
     var heading="БЭЙВЬЮ   /   ФИНАЛ" if g.bots.enabled else "ПЕРВЫЙ КРУГ"
     if not won and g.bots.enabled:heading=g.bots.out_cause if g.bots.out_cause else "ВНЕ ЗОНЫ"
     label_at(c+Vector2(0,-103),heading,20,tint,true,true)
@@ -433,11 +449,18 @@ func _draw():
         draw_rect(Rect2(Vector2.ZERO,size),Color(.14,.26,.9,.085+.15*g.flash))
         draw_rect(Rect2(Vector2.ZERO,size),Color(.9,.34,.18,.39),false,19.)
     objective()
-    if g.playing() or g.count>0:
+    if g.playing() or g.count>0 or g.rescue.sent:
         vitals()
         if mobile:matchplay.street.touch_layout.end_draw(self)
     waypoint()
-    if g.nearby!=null or g.close_enough():context_action()
+    if g.rescue.can_signal or g.nearby!=null or g.close_enough():context_action()
+    if g.rescue.remaining>0. and not g.outside and not g.street.selector.visible:
+        var center=Vector2(size.x*.5,size.y*.808)
+        var r=g.rescue
+        var width=heavy.get_string_size(r.broadcast,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+58.
+        plate(Rect2(center-Vector2(width*.5,40.),Vector2(width,80)),GLASS,13)
+        label_at(center-Vector2(0,15),r.channel,16,MINT,true,true)
+        label_at(center+Vector2(0,13),r.broadcast,22,LETTER,false,true)
     if g.progress>0.:
         var point=Vector2(size.x*.5,size.y*.21)
         draw_circle(point,43.,GLASS,true,-1.,true)

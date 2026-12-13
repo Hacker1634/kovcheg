@@ -82,6 +82,11 @@ func begin():
         var start=Starts[i]
         if start.distance_to(hero.at)<4.:start+=Vector2(0.,-5.)
         var first=Homes[i]
+        if i==2:
+            # One runner follows the quay to the liner before returning to town.
+            start=Vector2(1.7,-79.)
+            if start.distance_to(hero.at)<5.:start=Vector2(0.,-90.)
+            first=hero.interiors.harbor.first+3
         if i==0 or i==4:
             var nearest=INF
             for lot in hero.interiors.homes:
@@ -182,7 +187,14 @@ func near_screen(feet:Vector3)->bool:
 
 func step(dt):
     tick+=1
-    if trim_poses:frustum=hero.cam.get_frustum()
+    var cutoff=0.
+    if trim_poses:
+        var cam=hero.cam
+        frustum=cam.get_frustum()
+        # At 1440 px and the tightest 35 degree view, Godot selects
+        # 37k triangles or fewer from 7 m. Allow a generous margin.
+        var pixels=get_viewport().size.y
+        cutoff=4.+.00185*pixels/tan(deg_to_rad(cam.fov*.5))
     hit_time=maxf(0.,hit_time-dt)
     for item in effects:
         if item[1]<=0.:continue
@@ -192,3 +204,4 @@ func step(dt):
     for u in units:
         if g.done():break
         u.step(dt)
+        if trim_poses and u.visible:u.update_costume(hero.cam,cutoff)

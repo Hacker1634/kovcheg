@@ -5,8 +5,9 @@ const STEP := 0.25
 const PAD := 0.055
 const EPS := 0.00005
 const District=preload("res://interiors.gd")
-const MAIN=District.MAIN
-const CROSS=District.CROSS
+const Paving=preload("res://sidewalks.gd")
+const MAIN=Paving.STREET
+const CROSS=Paving.AVENUE
 # Centreline of the stair, landing and upstairs aisle in the lot's own axes.
 # Upstairs destinations share this short path even in mirrored houses.
 const AISLE=[Vector2(-6.46,4.57),Vector2(-11.22,4.57),Vector2(-11.91,4.57),
@@ -17,6 +18,7 @@ var zones := {}
 var circles := PackedVector3Array()
 var pickups := PackedVector2Array()
 var vehicle: Rect2
+var lab
 var _hero
 var _routes := {}
 var _order: Array[Vector4] = []
@@ -48,7 +50,8 @@ func setup(hero):
     _routes.clear()
     _order.clear()
     _cursor=0
-    floors.assign([MAIN,CROSS])
+    floors.assign(Paving.LANES)
+    floors.append_array(hero.interiors.harbor.lanes)
     circles.clear()
     pickups.clear()
     for i in hero.cases.size():
@@ -65,7 +68,20 @@ func setup(hero):
                 var a: Vector2 = lot.transform * box.position
                 var b: Vector2 = lot.transform * box.end
                 floors.append(Rect2(a.min(b), (a-b).abs()))
-    var bounds := MAIN.merge(CROSS)
+    lab=get_script().new()
+    lab._hero=hero
+    lab.floors.assign(hero.interiors.harbor.lab_paths)
+    for i in hero.cases.size():
+        if hero.interiors.case_levels[i]==hero.interiors.harbor.LAB:lab.pickups.append(hero.cases[i])
+    lab._bake(lab.floors[0])
+    for p in lab.pickups:lab._obstacle(p,hero.CASE_RADIUS+hero.PLAYER_RADIUS)
+    _bake(MAIN.merge(CROSS))
+    for pole in hero.POSTS:
+        _obstacle(Vector2(pole.x,pole.y),pole.z+hero.PLAYER_RADIUS)
+    for p in pickups:_obstacle(p,hero.CASE_RADIUS+hero.PLAYER_RADIUS)
+    _park(hero)
+
+func _bake(bounds:Rect2):
     for box in floors:bounds=bounds.merge(box)
     var lo := Vector2i((bounds.position / STEP).floor()) - Vector2i.ONE
     var hi := Vector2i((bounds.end / STEP).ceil()) + Vector2i.ONE
@@ -85,14 +101,20 @@ func setup(hero):
                 var key:=i*256+j
                 if not zones.has(key):zones[key]=[]
                 zones[key].append(box)
-    for pole in hero.POSTS:
-        _obstacle(Vector2(pole.x,pole.y),pole.z+hero.PLAYER_RADIUS)
-    for p in pickups:_obstacle(p,hero.CASE_RADIUS+hero.PLAYER_RADIUS)
-    vehicle=hero.TRUCK
-    _fill(vehicle.grow(.4+PAD),true)
+
+func _park(_pilot):
+    vehicle=Paving.TRUCK
+    # The pickup is yawed five degrees. Mask only the tiles inside its
+    # swept footprint, then reuse the same local box for shortcuts.
+    var parked=Paving.PARKING*vehicle.grow(.4+PAD)
+    for i in range(floori(parked.position.x/STEP),ceili(parked.end.x/STEP)+1):
+        for j in range(floori(parked.position.y/STEP),ceili(parked.end.y/STEP)+1):
+            var sample=Vector2(i,j)*STEP*Paving.PARKING
+            if sample.distance_squared_to(sample.clamp(vehicle.position,vehicle.end))<(.4+PAD)**2:
+                grid.set_point_solid(Vector2i(i,j),true)
     for x in [vehicle.position.x,vehicle.end.x]:
         for y in [vehicle.position.y,vehicle.end.y]:
-            _obstacle(Vector2(x,y),.4)
+            _obstacle(Paving.PARKING*Vector2(x,y),.4)
 
 func _overlaps(p:Vector2, d:Vector2, box:Rect2) -> bool:
     var lo := 0.
@@ -143,9 +165,11 @@ func clear_segment(p: Vector2, q: Vector2) -> bool:
         var offset:=Vector2(c.x,c.y)-p
         var u:=clampf(offset.dot(d)/denom,0.,1.)
         if (offset-d*u).length_squared()<c.z*c.z-EPS:return false
-    if maxf(p.x,q.x)>vehicle.position.x-.4 and minf(p.x,q.x)<vehicle.end.x+.4:
-        if _overlaps(p,d,vehicle.grow_individual(.39998,0.,.39998,0.)):return false
-        if _overlaps(p,d,vehicle.grow_individual(0.,.39998,0.,.39998)):return false
+    if hi.x>5. and lo.x<9. and hi.y> -21.4 and lo.y< -15.:
+        var local=p*Paving.PARKING
+        var span=q*Paving.PARKING-local
+        if _overlaps(local,span,vehicle.grow_individual(.39998,0.,.39998,0.)):return false
+        if _overlaps(local,span,vehicle.grow_individual(0.,.39998,0.,.39998)):return false
     return _covered(p,q)
 
 func _snap(p:Vector2) -> Vector2i:
@@ -252,6 +276,7 @@ func _upper_clear(lot,a:Vector2,b:Vector2)->bool:
     return true
 
 func clear_step(a:Vector2,b:Vector2,level:int)->bool:
+    if level==2:return lab.clear_segment(a,b)
     if level==0:return clear_segment(a,b)
     var lot=_hero.interiors.lot_for(a)
     return lot!=null and _upper_clear(lot,lot.inverse*a,lot.inverse*b)
@@ -282,6 +307,13 @@ func _climb(lot,point:Vector2,level:int)->PackedVector2Array:
     return result
 
 func path(start:Vector2,goal:Vector2,from_level:int=0,to_level:int=0)->PackedVector2Array:
+    if from_level==2 or to_level==2:
+        if from_level==to_level:return lab._ground_path(start,goal)
+        var threshold:Vector2=_hero.interiors.harbor.LAB_DOOR
+        var path_in:PackedVector2Array=lab._ground_path(start,threshold) if from_level==2 else path(start,threshold,from_level,0)
+        if path_in.is_empty() and start.distance_to(threshold)>.15:return path_in
+        path_in.append_array(lab._ground_path(threshold,goal) if to_level==2 else path(threshold,goal,0,to_level))
+        return path_in
     var src=_stair_lot(start,from_level)
     var dst=_stair_lot(goal,to_level)
     if not src and not dst:return _ground_path(start,goal)

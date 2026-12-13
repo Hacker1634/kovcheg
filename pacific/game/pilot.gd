@@ -20,9 +20,25 @@ const POSTS=[
     Vector4(-5.28,-23.3,.34,2.7),Vector4(5.33,-36.5,.34,3.05),
     Vector4(6.01,-4.,.18,7.),Vector4(6.01,-23.7,.18,7.),Vector4(6.01,-46.,.18,7.),
     Vector4(-5.71,-3.66,.32,1.45),Vector4(-5.90,-16.64,.32,1.45),Vector4(-5.63,-41.05,.32,1.45),
-    Vector4(5.65,-11.38,.2,.9),Vector4(-5.61,-38.5,.2,.9)
+    Vector4(5.65,-11.38,.2,.9),Vector4(-5.61,-38.5,.2,.9),
+    # Plantings and fixtures along the widened public pavements.
+    Vector4(-8.23,-37.7,.45,8.),Vector4(6.01,-72.,.18,7.),
+    Vector4(-7.54,-10.22,.42,1.08),Vector4(-7.54,-22.,.42,1.08),Vector4(-7.54,-47.,.42,1.08),
+    Vector4(7.54,-5.3,.42,1.08),Vector4(7.54,-6.2,.42,1.08),
+    Vector4(7.54,-22.12,.42,1.08),Vector4(7.54,-23.,.42,1.08),
+    Vector4(-17.,-24.62,.38,8.),Vector4(17.,-24.62,.38,8.),
+    Vector4(-36.,-23.5,.38,8.),Vector4(36.,-23.5,.38,8.),
+    Vector4(-22.,-36.57,.29,8.),Vector4(22.,-36.57,.29,8.),
+    Vector4(-41.,-36.57,.29,8.),Vector4(41.,-36.57,.29,8.),
+    Vector4(-19.1,-24.08,.29,5.),Vector4(20.8,-24.08,.31,5.),
+    Vector4(-23.6,-36.42,.27,5.),Vector4(23.65,-36.42,.31,5.),
+    Vector4(-9.1,-74.,.39,8.),Vector4(9.1,-74.,.39,8.),
+    Vector4(-11.30,-73.70,.6,1.96),Vector4(11.30,-73.70,.6,1.96),
+    Vector4(-10.32,-65.972,.528,1.85),Vector4(-10.32,-67.408,.528,1.85),
+    Vector4(10.32,-65.972,.528,1.85),Vector4(10.32,-67.408,.528,1.85)
 ]
-const TRUCK=Rect2(5.67,-20.88,2.48,5.06)
+const Paving=preload("res://sidewalks.gd")
+var sidewalks=Paving.new(POSTS)
 var level_id:int=0
 var cases:Array[Vector2]=[]
 var interiors=preload("res://interiors.gd").new()
@@ -203,9 +219,12 @@ func register_building(obj:Node3D,key:String):
     interiors.register_building(obj,key,EYE_RADIUS)
 
 func ground(pt:Vector2,level:int=0)->float:
+    if level==interiors.harbor.LAB:return interiors.harbor.LAB_FLOOR
+    if pt.y< -75.26:return interiors.harbor.height(pt)
     var sidewalk=.154*smoothstep(4.895,5.2,absf(pt.x))*smoothstep(4.92,5.21,absf(pt.y+30.))
     var floor_y=street.level(-pt.y)+sidewalk
-    if absf(pt.x)>9. and absf(pt.y+30.)<6.11:
+    if pt.y< -61.9:return sidewalks.terrace(pt,floor_y)
+    if absf(pt.x)>8.34 and absf(pt.y+30.)<6.11:
         floor_y=-3.125+.096*smoothstep(4.91,5.10,absf(pt.y+30.))
     return interiors.ground(pt,floor_y,level)
 
@@ -280,12 +299,12 @@ func action(e:InputEvent):
         elif e.index==right_id and eye_id==-1:look(e.relative*TOUCH_GAIN*(.62 if focus else 1.))
 
 func street_bounds(pt:Vector2,level:int=0)->Vector2:
+    if level==interiors.harbor.LAB:return interiors.harbor.lab_limit(pt)
     if level==1:return interiors.project(pt,pt,level)
-    # Project onto the nearer arm of the intersection, leaving room for the body.
-    var main=pt.clamp(interiors.MAIN.position,interiors.MAIN.end)
-    var across=pt.clamp(interiors.CROSS.position,interiors.CROSS.end)
-    if pt==main or pt==across:return pt
-    var limit=main if pt.distance_squared_to(main)<=pt.distance_squared_to(across) else across
+    var limit=sidewalks.project(pt)
+    if pt==limit:return pt
+    if pt.y< -75.26:return interiors.harbor.project(pt,limit)
+    if pt.y< -62.13:return limit
     return interiors.project(pt,limit)
 
 func outside_circle(pt:Vector2,center:Vector2,radius:float,level:int=0)->Vector2:
@@ -320,18 +339,16 @@ func clamp_obstacles(pt:Vector2,level:int=0)->Vector2:
     # Close pairs of posts need more passes than single contacts.
     for pass_idx in 10:
         var last=q
-        if level==0 and absf(q.x)>4.6 and absf(q.x)<8.8:
-            for post in POSTS:
-                if absf(q.y-post.y)<1.:
+        if level==0 and absf(q.x)>4.5 and q.y> -76.:
+            var group=sidewalks.bins.get(interiors.key(q))
+            if group!=null:
+                for post:Vector4 in group:
                     q=outside_circle(q,Vector2(post.x,post.y),post.z+PLAYER_RADIUS)
-            var nearest=q.clamp(TRUCK.position,TRUCK.end)
-            var away=q-nearest
-            if away.length_squared()<.40*.40:
-                q=nearest+(away.normalized() if away!=Vector2.ZERO else Vector2.LEFT)*.4
+            if absf(q.x-6.91)<1.9 and absf(q.y+18.18)<3.15:q=sidewalks.van_limit(q)
         if cases.size()!=interiors.cases.size():
             for center in cases:
                 if q.distance_squared_to(center)<1.:q=outside_circle(q,center,CASE_RADIUS+PLAYER_RADIUS,level)
-        elif absf(q.x)>8.:
+        elif absf(q.x)>8. or q.y< -76.:
             var nearby=interiors.case_cells.get(interiors.key(q))
             if nearby!=null:
                 for i:int in nearby:
@@ -514,7 +531,7 @@ func pose(dt:float,bank:float):
     contact.position=Vector3(at.x,floor_y+.011,at.y)
     if stair_lane:
         contact.rotation=Vector3(-atan(gradient.y),0.,atan(gradient.x))
-    elif absf(at.x)>7.:
+    elif absf(at.x)>7. or at.y< -75.:
         var sx=(ground(at+Vector2(.16,0.),level_id)-ground(at-Vector2(.16,0.),level_id))/.32
         var sz=(ground(at+Vector2(0.,.16),level_id)-ground(at-Vector2(0.,.16),level_id))/.32
         contact.rotation=Vector3(-atan(sz),0.,atan(sx))
@@ -530,29 +547,33 @@ func occluded(p:Vector3)->bool:
 
 func solid_point(p:Vector3,r:float)->bool:
     var v=Vector2(p.x,p.z)
-    var horizon=r>0. and absf(p.x)>7.64 and absf(p.z+30.)>5.2
-    if interiors.blocked(p,r,horizon):return true
+    var horizon=r>0. and absf(p.x)>8.56 and absf(p.z+30.)>6.04 and p.z> -61.63
+    if p.z< -61.3 and sidewalks.coastal_solid(v,p.y,r):return true
+    if p.z< -69.9:
+        if interiors.harbor.blocked(p,r):return true
+    elif interiors.blocked(p,r,horizon):return true
     # Barricade feet extend .30 m from the centre. Taller signs cap the cross street.
     if absf(absf(p.x)-interiors.CROSS.end.x-.75)<.30+r and absf(p.z+30.)<5.68+r:
         var height=1.778 if absf(p.z+30.)<.66+r else 1.24
         if p.y< -3.125+height+r:return true
-    if absf(p.x)<7.50+r and (absf(p.z-interiors.MAIN.end.y-.75)<.30+r or absf(p.z-interiors.MAIN.position.y+.75)<.30+r):
+    if absf(p.x)<7.50+r and absf(p.z-interiors.MAIN.end.y-.75)<.30+r:
         var base=Vector2(6.25 if absf(p.x)>5. else 0.,interiors.MAIN.end.y+.75 if p.z>0. else interiors.MAIN.position.y-.75)
         if p.y<ground(base)+1.24+r:return true
     var radius=CASE_RADIUS+r
     if cases.size()!=interiors.cases.size():
         for center in cases:
             if v.distance_squared_to(center)<radius*radius and p.y<ground(center)+1.15+r:return true
-    elif absf(v.x)>8.:
+    elif absf(v.x)>8. or v.y< -76.:
         var nearby=interiors.case_cells.get(interiors.key(v))
         if nearby!=null:
             for i:int in nearby:
                 var c=interiors.cases[i]
                 if p.y>c.y-r and p.y<c.y+1.15+r and v.distance_squared_to(Vector2(c.x,c.z))<radius*radius:return true
-    if absf(p.x)<4.6 or absf(p.x)>8.8:return false
-    if TRUCK.grow(r).has_point(v) and p.y<ground(v)+2.17:return true
-    for post in POSTS:
-        if absf(p.z-post.y)>.8:continue
+    if absf(p.x)<4.6 or p.z< -76.:return false
+    if absf(p.x-6.91)<1.9 and absf(p.z+18.18)<3.15 and Paving.TRUCK.grow(r).has_point(v*Paving.PARKING) and p.y<ground(v)+1.85+r:return true
+    var posts=sidewalks.bins.get(interiors.key(v))
+    if posts==null:return false
+    for post:Vector4 in posts:
         var center=Vector2(post.x,post.y)
         if v.distance_squared_to(center)<(post.z+r)**2 and p.y<ground(center)+post.w+r:return true
     return false
@@ -581,6 +602,15 @@ func follow(dt:float,snap:bool):
     if on_stair:
         slope=lot.inverse.basis_xform(Vector2.UP.rotated(-camera_yaw())).x
         slope*=smoothstep(0.,.77,minf(local.x-interiors.STAIR_TOP,interiors.STAIR_BASE-local.x))
+    if level_id==interiors.harbor.LAB:
+        inside=true
+    elif at.y< -76.:
+        inside=interiors.harbor.ceiling(at)<INF
+        var f=Vector2.UP.rotated(-camera_yaw())
+        var diff=ground(at+f*.42)-ground(at-f*.42)
+        if absf(diff)>.04 and absf(diff)<.75:
+            on_stair=true
+            slope=-diff/.65
     stair_pitch=lerpf(stair_pitch,-slope*.36,1. if snap else 1.-exp(-dt*9.))
     var desired_len=1.73 if focus else zoom+fast*.41
     var target_y=actor.position.y+1.285+(.125 if focus else 0.)-rise*.29
@@ -613,7 +643,9 @@ func follow(dt:float,snap:bool):
         desired+=shift*_clear_fraction(desired,shift,3)
         desired=pivot+(desired-pivot)*_clear_fraction(pivot,desired-pivot,14)
         camera_pitch=maxf(-1.11,camera_pitch-.147*wall_blend)
-    if not lot:desired.y=maxf(desired.y,ground(Vector2(desired.x,desired.z))+.22)
+    if not lot:
+        var nearby_floor=ground(Vector2(desired.x,desired.z),level_id)
+        if nearby_floor<actor.position.y+2.:desired.y=maxf(desired.y,nearby_floor+.22)
     cam.position=desired
     cam.rotation=Vector3(camera_pitch,camera_yaw(),0.)
     cam.fov=lerpf(cam.fov,(35. if actor.aim_goal>0. else 45.) if focus else 51.5+fast*4.45+wall_blend*15.,fade)

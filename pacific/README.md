@@ -1,6 +1,6 @@
-# Pacific · Bayview
+# Battle Royale · Bayview
 
-Open the running Kovcheg Mini App and select **Игры → Pacific · Battle Royale**.
+Open the running Kovcheg Mini App and select **Игры → Battle Royale**.
 This is a standalone single-player Godot scene with five local rivals. The web
 game is ready to serve from `static/pacific/`. No Godot tools are needed on the server.
 
@@ -18,15 +18,30 @@ layers. All runners change floors at the open end of the landing. The mini-map
 switches to upper loot when the runner arrives upstairs. High graphics is
 the default until the player chooses a different setting.
 
+Walk downhill to Pier 7. Two gangways lead to the liner. Climb either
+outer staircase, then the aft stair to the wheelhouse. Use E or the
+context button beside the console to call the rescue launch. The eleven
+harbour caches share the same floor chart as the crew and route planner.
+
 To regenerate the streets and houses in the production workspace, run Blender
 from the repository root with the following commands. Import the models in
 Godot before rebuilding the shared shadow geometry.
 
 ```sh
 blender -b --factory-startup -P pacific/source/road.py
+blender -b --factory-startup -P pacific/source/shore.py
+blender -b --factory-startup -P pacific/source/ark_pier.py
+blender -b --factory-startup -P pacific/source/ark_liner.py
+blender -b --factory-startup -P pacific/source/ark_bridge.py
+blender -b --factory-startup -P pacific/source/launch.py
+blender -b --factory-startup -P pacific/source/ark_garden.py
+blender -b --factory-startup -P pacific/source/lighthouse.py
+python pacific/source/port_audio.py
 blender -b --factory-startup -P pacific/source/houses.py -- --interiors
 godot --headless --path pacific/game --import
 godot --headless --path pacific/game --script ../source/shadow_meshes.gd
+godot --headless --path pacific/game --script ../source/coatings.gd
+godot --headless --path pacific/game --script ../source/suit_depth.gd
 godot --headless --path pacific/game -- --runner-check --web-test --mobile-test
 ```
 

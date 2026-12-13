@@ -62,7 +62,7 @@ def patch(a,b,y,u,z,c,ma):
     for l,r in zip(xs,xs[1:]):
         for n,f in zip(ys,ys[1:]):
             quad(pt(l,n),pt(r,n),pt(r,f),pt(l,f),c,ma)
-for s,t in ((-38,25),(25,35),(35,210)):
+for s,t in ((-38,25),(25,35),(35,76)):
     patch(-100,100,s,t,0,'ffffff','asphalt')
     if s==25:continue
     for side in (-1,1):
@@ -268,7 +268,7 @@ def signal(x,y,d):
 signal(-5.64,23.44,1)
 signal(5.69,36.64,-1)
 # Douglas fir utility poles with braces, metal straps and separated ceramic caps.
-poles=[-15,4,23.7,46,74,108,147]
+poles=[-15,4,23.7,46,72]
 for i,y in enumerate(poles):
     x=6.01
     z=floor(y)+.149
@@ -303,4 +303,88 @@ for x,y in [(-5.88,3.66),(-6.07,16.64),(-5.8,41.05)]:
     box(x+.471,y,z+.222,.029,.052,.027,'a5a09a','chrome')
     box(x+.18,y-.143,z+.153,.025,.017,.24,'c53932','paint')
     box(x+.23,y-.143,z+.245,.109,.017,.063,'df4535','paint')
+
+# Low seawall-style masonry closes the public pavement only where a yard
+# does not already have a wall. Leave each stair apron and driveway open.
+def parapet(a,b,z1,z2,h=.7):
+    p,q=Vector((*a,z1)),Vector((*b,z2))
+    span=Vector((q.x-p.x,q.y-p.y,0))
+    count=max(1,round(span.length/.67))
+    normal=span.normalized().cross(Vector((0,0,1)))
+    def ledge(t,u,lo,hi,r,c):
+        x,y=p.lerp(q,t),p.lerp(q,u)
+        a,b=x+normal*r,y+normal*r
+        z=Vector((0,0,lo))
+        k=Vector((0,0,hi))
+        if t==0:quad(a+z,a+k,x-normal*r+k,x-normal*r+z,c,'paving')
+        if u==1:quad(b+z,y-normal*r+z,y-normal*r+k,b+k,c,'paving')
+        quad(a+z,b+z,b+k,a+k,c,'paving')
+        quad(a+k,b+k,y-normal*r+k,x-normal*r+k,c,'paving')
+        quad(y-normal*r+z,x-normal*r+z,x-normal*r+k,y-normal*r+k,c,'paving')
+    ledge(0,1,-.62,h,.111,'a28e77')
+    for j in range(3):
+        for i in range(count+j%2):
+            lo=max(0,(i-.5*(j%2))/count)
+            hi=min(1.,(i+1-.5*(j%2))/count)
+            col=C(['c1a684','c1a78e','d9c7aa','d4b597','ceaf8f'])
+            x,y=p.lerp(q,lo+.004/(count*.67)),p.lerp(q,hi-.004/(count*.67))
+            z=Vector((0,0,h*j/3))
+            k=Vector((0,0,h*(j+1)/3-.012))
+            for side in (-1,1):
+                aa,bb=(x,y) if side>0 else (y,x)
+                u,v=aa+normal*.12*side,bb+normal*.12*side
+                quad(u+z,v+z,v+k,u+k,col,'paving')
+    ledge(0,1,h,h+.038,.135,'28666a')
+    ledge(0,1,h+.038,h+.106,.16,'e9d8bd')
+
+for d in (-1,1):
+    # Close the ends of the upland sidewalk against the striped gates.
+    parapet((7.42*d,-34.53),(8.64*d,-34.53),floor(-34.53)+.15,floor(-34.53)+.15)
+    if d<0:
+        parapet((-8.33,-34.53),(-8.33,-27.8),floor(-34.53)+.15,floor(-27.8)+.15)
+    else:
+        parapet((8.69,1.82),(8.69,7.88),floor(1.82)+.15,floor(7.88)+.15)
+    for bank,lots in [(-1,(26,40)),(1,(30,47))]:
+        # Front pavement corners at the junction, up to the crosswalk.
+        y=30+5.6*bank
+        box(8.67*d,y,-3.124,.681,1.,.15,'907f73','paving')
+        strip(8.67*d,y+bank*.094,-3.029,.674,.812,'ded5c7','paving')
+        box(8.67*d,y-bank*.458,-3.081,.68,.166,.104,'e6d9cd','curb')
+        y=30+6.19*bank
+        end=8.44 if d<0 else 8.78
+        gaps=[]
+        for lot in lots:
+            for lower,upper in [(-5.116,-1.318),(-.146,1.409)]:
+                a,b=sorted((lot+d*bank*lower,lot+d*bank*upper))
+                gaps.append((a-.08,b+.08))
+        for lo,hi in sorted(gaps)+[(52.68,52.68)]:
+            if lo>end+.02:parapet((d*end,y),(d*lo,y),-3.029,-3.029)
+            end=hi
+        parapet((52.65*d,30+5.64*bank),(52.65*d,y),-3.029,-3.029)
+    # Steps up to the waterfront outlooks and a return at the end of the lawns.
+    parapet((d*8.15,61.63),(d*11.83,61.63),floor(61.63)+.15,floor(61.63)+.15)
+    parapet((d*11.83,61.63),(d*11.83,62.12),floor(61.63)+.15,floor(62.12)+.15)
+    for s in (65.12,68.26,71.4):
+        box(d*10.46,s+.125,floor(s)+.078,2.7,.243,.602,'ddc8aa','paving')
+        box(d*10.46,s+.121,floor(s)+.38,2.7,.243,.038,'efdec0','paving')
+
+# Retaining wall and quay cap, built out to meet the timber pier.
+box(0,75.44,-10.16,200,1.12,3.8,'9e9a87','paving')
+for d in (-1,1):
+    for i in range(24):
+        x=d*(8+4*i)
+        box(x,76,-9.6,3.98,.4,2.77,'948877','paving')
+        box(x,76,-8.10,3.99,.72,.24,'e0cba6','paving')
+        for s in (-1,1):
+            box(x+s*1.88,76.26,-9.36,.19,.26,2.43,'624e3d')
+        box(x,76.22,-9.99,3.99,.08,.54,'657165','paving')
+        if i<9:
+            for a in (-1.,1.):
+                zpipe(x+a,76.,-8.,-6.93,.058,'204651','paint')
+            for z in (-7.68,-7.41,-6.96):
+                box(x,76.,z,4.,.074,.082,'245566' if z<-7 else 'f3d9b8','paint')
+    parapet((d*11.83,71.32),(d*11.83,76.),floor(71.32)+.154,floor(76.)+.154)
+    for i in range(6):
+        x=d*(.37+.8*i)
+        strip(x,73.75,floor(73.75)+.012,.38,1.8,'ecdcb3','paint',-.125)
 g.flush('streetscape')

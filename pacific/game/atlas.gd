@@ -1,7 +1,7 @@
 extends Control
 ## A small, once-baked floor plan. The radar and the markers share the same world extent.
-const CENTER=Vector2(0.,-18.)
-const SPAN=118.
+const CENTER=Vector2(0.,-47.)
+const SPAN=184.
 const PPM=5.
 var game
 var stamp=-1
@@ -54,20 +54,27 @@ func setup(g):
             patch(im,n,Vector2(-5.94,-.29),Vector2(-5.,1.55),passage)
             patch(im,n,Vector2(-4.92,-4.91),Vector2(2.,-1.52),walk)
             patch(im,n,Vector2(-5.,-4.91),Vector2(-4.12,-1.52),passage)
+    for lane:Rect2 in g.hero.interiors.harbor.lanes:
+        var p=lane.get_center()
+        var y=g.hero.interiors.harbor.height(p)
+        var hue=Color("#b8885e") if y< -5.9 else (Color("#527988") if y< -2.35 else Color("#81bab7"))
+        patch(im,g.street,Vector2(lane.position.x,-lane.position.y),Vector2(lane.end.x,-lane.end.y),hue)
     get_parent().material.set_shader_parameter("homes",ImageTexture.create_from_image(im))
 
 func _draw():
     if not game:return
     var at=uv(game.hero.at)*size
+    if game.hero.level_id==2:
+        for path in game.hero.interiors.harbor.lab_paths:
+            draw_rect(Rect2(uv(path.position)*size,path.size*size/SPAN),Color("#468d71"))
     for i in game.cases.size():
         if game.cases[i].age>=0.:continue
         var upstairs=game.hero.interiors.case_levels[i]==1
-        if upstairs and game.hero.level_id==0:continue
-        if not upstairs and game.hero.level_id==1:continue
+        if game.hero.interiors.case_levels[i]!=game.hero.level_id:continue
         var p=uv(game.hero.cases[i])*size
         if at.distance_squared_to(p)<42.:continue
         var s=2.2 if not upstairs else 3.05
         var ink=Color("#0c1a28")
         draw_rect(Rect2(p-Vector2.ONE*(s+1.),Vector2.ONE*(s*2.+2.)),ink)
         draw_rect(Rect2(p-Vector2.ONE*s,Vector2.ONE*s*2.),Color("#9cefff") if upstairs else Color("#ffd267"))
-        draw_line(p-Vector2(s,0),p+Vector2(s,0),ink,1.)
+        draw_rect(Rect2(p-Vector2(s,.5),Vector2(s*2.,1.)),ink)

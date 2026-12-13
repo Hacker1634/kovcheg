@@ -11,6 +11,13 @@ void vertex(){
     float s = -world.z;
     float ground = -0.125*(min(s,25.) + max(0.,s-35.));
     float path = smoothstep(4.895,5.2,abs(world.x))*smoothstep(4.92,5.21,abs(world.z+30.));
+    if(s>76.){
+        path = 0.;
+        ground = -8.25 + .60*clamp(s-98.,0.,4.);
+        float d = abs(s-114.);
+        if(d<=8.)ground += 3.6 * (d<1.8?clamp((19.-abs(world.x))/6.,0.,1.):step(abs(world.x),13.));
+        if(d<=5. && world.x<=7.)ground += 3.6 * (d<1.6?clamp((world.x+12.)/5.,0.,1.):step(-7.,world.x));
+    }
     height = world.y - ground - 0.154*path;
 }
 void fragment(){

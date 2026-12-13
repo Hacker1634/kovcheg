@@ -2,13 +2,13 @@
 :root { color-scheme: dark; font: 600 16px/1.3 "Segoe UI", Arial, sans-serif; color: #f7fbff; background: #071928 }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; user-select: none; touch-action: none }
 canvas, main { position: absolute; inset: 0; width: 100%; height: 100%; outline: 0 }
-main { background: linear-gradient(90deg, #041521f5, #031625ad 41%, #03162508 72%), linear-gradient(0deg,#02121aa8,transparent 35%), url(../releases/winter-2026-r116/media/arcade/pacific.webp) center 38% / cover; }
+main { background: linear-gradient(90deg, #041521f5, #031625ad 41%, #03162508 72%), linear-gradient(0deg,#02121aa8,transparent 35%), url(../releases/winter-2026-r117/media/arcade/pacific.webp) center 38% / cover; }
 #copy { position: absolute; width: min(45vw,580px); top: 51%; left: 7vw; transform: translateY(-45%); }
 .location { text-transform: uppercase; letter-spacing: .12em; font-size: clamp(11px,1.58vw,19px); color: #87f4d5 }
 h1, .mode { transform: skew(-9deg); font-family: "Arial Black","Segoe UI",Arial,sans-serif; font-weight: 1000; line-height: .96 }
-h1 { margin: 2.7vh 0 .4vh; letter-spacing: -.055em; font-size: clamp(43px,9vw,115px) }
-.mode { letter-spacing: .08em; color: #ffc457; font-size: clamp(17px,3.3vw,42px) }
-#track { margin-top: 9vh; width: 94%; height: clamp(5px,.9vh,10px); border-radius: 6px; background: #e6f4ff4a; overflow: hidden }
+h1 { margin: 2.7vh 0 .4vh; letter-spacing: -.055em; font-size: clamp(39px,min(9vw,15vh),103px) }
+.mode { letter-spacing: .08em; color: #ffc457; font-size: clamp(15px,2.1vw,30px) }
+#track { margin-top: 5vh; width: 94%; height: clamp(5px,.9vh,10px); border-radius: 6px; background: #e6f4ff4a; overflow: hidden }
 i { display: block; width: 100%; height: 100%; border-radius: inherit; transform-origin: left center; transform: scaleX(.01); transition: transform .18s ease; background: #75fdd2 }
 .state { width: 94%; margin-top: 1.8vh; display: flex; justify-content: space-between; gap: .55em; font-size: clamp(12px,1.65vw,18px) }
 strong { color: #89ffdc; font-variant-numeric: tabular-nums }
@@ -18,7 +18,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid #75fdd2 }
 #leave { position: absolute; left: max(3vw,env(safe-area-inset-left)); top: max(4vh,env(safe-area-inset-top)); font-size: clamp(13px,1.6vw,16px) }
 #retry { margin-top: 2vh; background: #81f7cd; color: #071928 }
 #credits { position: absolute; bottom: max(3vh,env(safe-area-inset-bottom)); right: max(3vw,env(safe-area-inset-right)); padding: .5em; font-size: clamp(11px,1.25vw,15px); text-decoration: none; background: #07192888 }
-@media (orientation:portrait) { main { background-position: 70% 50% } #copy { width: 85vw; top: 61% } h1 { font-size: 19vw } .mode { font-size: 6.7vw } }
+@media (orientation:portrait) { main { background-position: 70% 50% } #copy { width: 85vw; top: 54% } h1 { font-size: 19vw } .mode { font-size: 6.7vw } }
 @media (prefers-reduced-motion:no-preference) {
   #track.busy i { animation: scan 1.7s ease-in-out infinite alternate }
   @keyframes scan { from { opacity: .48 } to { opacity: 1 } }

@@ -1,7 +1,7 @@
 extends RefCounted
 ## Only the depth pass uses this batch. The textured model and its normal
 ## maps, window apertures, room lighting and all gameplay stay independent.
-const BAKE=["home_blue","home_rose","home_yellow","diner","pickup","barricade","worksign","streetscape"]
+const BAKE=["home_blue","home_rose","home_yellow","diner","pickup","barricade","worksign","streetscape","ark_liner","ark_bridge","ark_pier"]
 var shades={}
 var occluders={}
 const BLOCKS=[
@@ -18,10 +18,15 @@ const BLOCKS=[
     [-12.57,-5.52,-.65,5.26,1.40,1.53]
 ]
 
-func prepare(obj:Node3D,key:String,volumes:bool):
+func prepare(obj:Node3D,key:String,volumes:bool,depth_batch=true):
     if not key in BAKE:return
     var path="res://art/shadow_"+key+".res"
     if not ResourceLoader.exists(path):return
+    if depth_batch:bake_shadows(obj,key,path)
+    if not volumes or not key.begins_with("home_"):return
+    occluder(obj)
+
+func bake_shadows(obj,key,path):
     if not shades.has(key):shades[key]=load(path)
     for part in obj.find_children("*","MeshInstance3D",true,false):
         part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -30,7 +35,8 @@ func prepare(obj:Node3D,key:String,volumes:bool):
     caster.mesh=shades[key]
     caster.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
     obj.add_child(caster)
-    if not volumes or not key.begins_with("home_"):return
+
+func occluder(obj):
     if occluders.is_empty():
         # Merge the boxes into one reusable set of occluder triangles.
         var verts=PackedVector3Array()

@@ -3,6 +3,8 @@ extends RefCounted
 enum Phase { STOWED, FALLING, READY, TAKEN }
 const REACH=2.24
 const FLIGHT=.76
+const THROW_RADII=[1.18,1.55,1.97,2.35]
+const THROW_ANGLES=[1.04,.87,1.23,.67,1.44,.48,.29,.12,0.,-.36,-.61,-.95,-1.28,-1.54,-1.8,1.8]
 var phase=Phase.STOWED
 var level_id:int=0
 var model:Node3D
@@ -53,10 +55,11 @@ func reset():
     collector=null
     phase=Phase.STOWED
     model.global_transform=start
-    model.visible=core<0
+    model.hide()
     mark.hide()
 
 func launch(hero,center:Vector2,used:Array):
+    if core<0:model.show()
     level_id=hero.level_id
     # Separate the landing points across the approach so the player can see both.
     var towards=center.direction_to(hero.at)
@@ -71,11 +74,17 @@ func launch(hero,center:Vector2,used:Array):
     var front=Vector2.UP.rotated(-hero.camera_yaw())
     var shoulder=hero.shoulder/maxf(hero.arm_len,.75)
     var room=hero.interiors.entry_for(center)
+    var ideal=1.04 if core<0 else .42
     # First try an open fan. In a narrow room, fan back across the available
     # floor rather than dropping the second object inside a wall or a shelf.
     for pass_idx in 2:
-        for distance in [1.18,1.55,1.97,2.35]:
-            for angle in [1.04,.87,1.23,.67,1.44,.48,.29,.12,0.,-.36,-.61,-.95,-1.28,-1.54,-1.8,1.8]:
+        for distance in THROW_RADII:
+            # Radii are sorted and all remaining penalties are nonnegative.
+            # Ties keep the earlier point, so these checks preserve the result.
+            if distance>=best:break
+            for angle in THROW_ANGLES:
+                var lower_bound=distance+.67*absf(angle-ideal)
+                if lower_bound>=best:continue
                 var raw=center+(towards*cos(angle)+across*side*sin(angle))*distance
                 var delta=raw-hero.at
                 if pass_idx==0 and (delta.length()>REACH-.055 or delta.length()<.57):continue
@@ -89,8 +98,7 @@ func launch(hero,center:Vector2,used:Array):
                     if p.distance_squared_to(other)<.56:overlap=true
                 if overlap:continue
                 var screen_dist=absf(delta.dot(axis)+delta.dot(front)*shoulder)
-                var ideal=1.04 if core<0 else .42
-                var score=distance+.67*absf(angle-ideal)+6.*maxf(0.,.79-screen_dist)
+                var score=lower_bound+6.*maxf(0.,.79-screen_dist)
                 score+=2.*p.distance_to(raw)+9.*maxf(0.,delta.length()-REACH)+6.*maxf(.53-delta.length(),0.)
                 if score<best:
                     best=score

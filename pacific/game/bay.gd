@@ -101,12 +101,18 @@ func place(key:String,x:float=0,s:float=0,dy:float=0,yaw:float=0,size:float=1)->
                 mat.emission_enabled=true
                 mat.emission=Color(.07,1.,.51)
                 mat.emission_energy_multiplier=3.0
+        if key not in ["ark_liner","ark_bridge","ark_pier","ark_garden","cache"]:
+            part.layers=2
+        if key=="ark_garden":part.layers=4
         if web:
             web_detail(part,key)
         if (mobile or web) and key!="coast":
             var casts=key in ["oak","willow","palm_far","hedge","garden","cache"]
-            quality_meshes.append([part,0.,0.,0,casts])
-    if web or mobile:district_render.prepare(obj,key,not web)
+            var shadow_lod=0.
+            if key in ["palm","palm_far","oak"]:shadow_lod=.16
+            elif key=="willow" or (key=="cache" and part.name in ["Lid","Shell"]):shadow_lod=.32
+            quality_meshes.append([part,0.,0.,0,casts,shadow_lod,null])
+    if web or mobile or key.begins_with("home_"):district_render.prepare(obj,key,not web,web or mobile)
     return obj
 
 func web_detail(part:MeshInstance3D,key:String):
@@ -207,6 +213,8 @@ func lighting():
 var buildings=[]
 var floor_banks={}
 var room_lights=[]
+var light_grid={}
+var lit=[]
 var last_light_pos=Vector3.INF
 
 func register_house(model,key):
@@ -228,25 +236,51 @@ func furnish_lights():
     for spot in pilot.interiors.lamps:
         var light=OmniLight3D.new()
         light.position=spot
-        light.light_color=Color("#ffce93")
+        light.light_color=Color("#93ffe3") if spot.z< -100. else Color("#ffce93")
         light.light_energy=1.65
         light.omni_range=4.75
         light.light_specular=.52
         light.hide()
         add_child(light)
         room_lights.append(light)
+        var range_m=17. if not (mobile or web) else 12.5
+        for i in range(floori((spot.x-range_m)/12.),floori((spot.x+range_m)/12.)+1):
+            for j in range(floori((spot.z-range_m)/12.),floori((spot.z+range_m)/12.)+1):
+                var idx=i*256+j
+                if not light_grid.has(idx):light_grid[idx]=[]
+                light_grid[idx].append(light)
     update_lights()
 
 func update_lights():
     # The street and sky light the exteriors. Only switch on fixtures
     # within a room or two of the camera to limit mobile light lists.
+    # The seed bank is fully enclosed except for its port-side hatch.
+    # Reject the city or the lab only when a whole aperture misses the view.
+    var inside=cam.position.z< -106. and cam.position.z> -121. and absf(cam.position.x)<10. and cam.position.y< -2.55
+    var hatch=inside or (cam.position.z> -106. and cam.position.z< -69. and cam.position.y< -.8)
+    if hatch:
+        for edge in cam.get_frustum():
+            var center=Vector3(0.,-4.4,-106.)
+            if edge.distance_to(center)>edge.normal.abs().dot(Vector3(1.71,1.63,.37)):
+                hatch=false
+                break
+    var mask=1|(2 if not inside or hatch else 0)|(4 if inside or hatch else 0)
+    if cam.cull_mask!=mask:cam.cull_mask=mask
     if last_light_pos.distance_squared_to(cam.position)<.09:return
     last_light_pos=cam.position
-    for light in room_lights:
+    var idx=floori(cam.position.x/12.)*256+floori(cam.position.z/12.)
+    var group=light_grid.get(idx)
+    for old in lit:
+        if group==null or not group.has(old):old.hide()
+    lit.clear()
+    if group==null:return
+    for light in group:
         var d=light.position.distance_squared_to(cam.position)
         var fade=1.-smoothstep(55.,105. if web else (152. if mobile else 285.),d)
-        light.visible=fade>0.
-        if light.visible:light.light_energy=1.65*fade
+        light.visible=fade>0. and (light.position.z> -100. or cam.position.y< -2.55)
+        if light.visible:
+            lit.append(light)
+            light.light_energy=(2.25 if light.position.z< -100. else 1.65)*fade
 
 func surfaces():
     materials.hedgerow=ShaderMaterial.new()
@@ -283,14 +317,61 @@ func district():
         bark.set_shader_parameter("channels",load(prefix+"arm.jpg"))
         materials["trunk" if palm else "wood"]=bark
         var leaves=ShaderMaterial.new()
-        leaves.shader=load("res://leaves.gdshader")
-        leaves.set_shader_parameter("blades",load("res://art/oak_island_tree_02_leaves_diff_1k.png"))
-        leaves.set_shader_parameter("palm",palm)
+        leaves.shader=load("res://palm.gdshader" if palm else "res://leaves.gdshader")
+        if not palm:leaves.set_shader_parameter("blades",load("res://art/oak_island_tree_02_leaves_diff_1k.png"))
         materials["leaf" if palm else "crown"]=leaves
     materials.hills=ShaderMaterial.new()
     materials.hills.shader=load("res://ridge.gdshader")
     materials.hills.set_shader_parameter("crags",load("res://art/asphalt_04_color.jpg"))
+    materials.teak=ShaderMaterial.new()
+    materials.teak.shader=load("res://teak.gdshader")
+    materials.teak.set_shader_parameter("fibres",load("res://art/fine_grained_wood_color.jpg"))
+    materials.teak.set_shader_parameter("bumps",load("res://art/fine_grained_wood_normal.jpg"))
     place("streetscape")
+    for vessel in ["ark_liner","ark_bridge","ark_pier","ark_garden","lighthouse"]:
+        if not ResourceLoader.exists("res://art/"+vessel+".glb"):continue
+        var structure=place(vessel)
+        for part in structure.find_children("*","MeshInstance3D",true,false):
+            if vessel=="ark_garden":
+                part.visibility_range_end=35.
+                part.visibility_range_end_margin=3.
+                part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+            elif vessel=="lighthouse":
+                part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+            elif part.name.begins_with("detail"):
+                part.visibility_range_end=54. if web or mobile else 92.
+                part.visibility_range_end_margin=3.
+                part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+            for i in part.mesh.get_surface_count():
+                var mat=part.mesh.surface_get_material(i)
+                match mat.resource_name.get_slice(".",0):
+                    "teak":part.set_surface_override_material(i,materials.teak)
+                    "gulls":
+                        var flock=ShaderMaterial.new()
+                        flock.shader=preload("res://gulls.gdshader")
+                        part.set_surface_override_material(i,flock)
+                        part.extra_cull_margin=4.5
+                        part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+                    "bioglass":
+                        mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+                        mat.albedo_color=Color(1.,1.,1.,.25)
+                        mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+                        mat.metallic_specular=.7
+                        mat.roughness=.12
+                        part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+                    "biolight":
+                        mat.emission_enabled=true
+                        mat.emission=Color(.10,.59,.42)
+                    "bridge_glass":
+                        mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+                        mat.albedo_color=Color(1.,1.,1.,.18)
+                        mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+                        part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+                    "detail_lamp":
+                        mat.emission_enabled=true
+                        mat.emission=Color(.13,.5,.5)
+                        mat.emission_energy_multiplier=1.4
+    floor_banks[pilot.interiors.harbor.GATE]=4
     var panorama=place("coast")
     panorama.scale=Vector3(1.,.91,1.)
     panorama.position.y=-1.64
@@ -313,15 +394,8 @@ func district():
         place("palm",pair[0],pair[1],.14,randf_range(-120,120),pair[2])
     for side in [-1,1]:
         place("palm",6.87*side,63.9,.15,side*33.,.95)
-        for i in range(6):
-            place("hedge",side*randf_range(9.,11.),74.+i*12.,.1,randf_range(0,360),randf_range(2.2,4.6))
-        for i in range(4):
-            var tree=place("oak",side*randf_range(10.,15.),79.+i*24.+randf_range(-4.,4.),.1,randf_range(-130,130),randf_range(1.34,2.36))
-            for node in tree.find_children("*","MeshInstance3D",true,false):
-                node.lod_bias=.18
-                node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        for i in range(10):
-            place("palm_far",side*randf_range(6.7,9.43),74.+i*13.+randf_range(-2,2),.15,randf_range(-180,180),randf_range(.65,1.26))
+        place("hedge",side*11.3,73.7,.1,65.,1.47)
+        place("palm_far",side*9.1,74.,.15,side*45.,1.08)
         for seed_pos in ([10.22,22.,47.] if side<0 else [5.3,6.2,22.12,23.]):
             place("hedge",side*7.54,seed_pos,.13,randf_range(-150,150),randf_range(.54,.91))
             place("garden",side*7.08,seed_pos-.42,.14,randf_range(-150,150),randf_range(.81,1.47))
@@ -401,6 +475,21 @@ func set_quality(high:bool,save=true):
             mesh.lod_bias=maxf(.48,row[1]*1.65)
         if row[2]>0.:mesh.visibility_range_end=row[2]*1.65 if high else row[2]
         mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if high and row[4] else row[3]
+        if row[6]!=null:row[6].hide()
+        if row[5]>0. and mesh.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+            # Keep all visible surfaces and use their imported lower-detail
+            # indices only when rendering into the smaller sun depth map.
+            if row[6]==null:
+                var caster=mesh.duplicate(0)
+                caster.name="SunDepth"
+                caster.transform=Transform3D.IDENTITY
+                caster.lod_bias=row[5]
+                caster.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+                mesh.add_child(caster,false,Node.INTERNAL_MODE_BACK)
+                row[6]=caster
+            mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+            row[6].visibility_range_end=mesh.visibility_range_end
+            row[6].show()
     if save and not bench and not "--web-test" in OS.get_cmdline_user_args():
         var prefs=ConfigFile.new()
         prefs.set_value("video","high",high_quality)
@@ -422,7 +511,7 @@ func setup_quality():
 
 func _ready():
     seed(213)
-    if mobile and not web:get_viewport().use_occlusion_culling=true
+    if not web:get_viewport().use_occlusion_culling=true
     if web:
         var viewport=get_viewport()
         viewport.msaa_3d=Viewport.MSAA_DISABLED
@@ -436,11 +525,11 @@ func _ready():
     add_child(pilot)
     district()
     pilot.setup(self,cam)
-    furnish_lights()
     if not pilot.available or checking or "--verify" in OS.get_cmdline_user_args():view(0)
     if pilot.available:
         add_child(matchplay)
         matchplay.setup(self)
+    furnish_lights()
     if mobile:
         if pilot.available:
             gestures=preload("res://gestures.gd").new()

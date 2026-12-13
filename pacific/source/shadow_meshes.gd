@@ -1,7 +1,7 @@
 extends SceneTree
 ## Bake a shared depth-only mesh for each static prop. One material and no
 ## surface attributes in the shadow pass. Keep the colour meshes untouched.
-const PROPS=["home_blue","home_rose","home_yellow","diner","pickup","barricade","worksign","streetscape"]
+const PROPS=["home_blue","home_rose","home_yellow","diner","pickup","barricade","worksign","streetscape","ark_liner","ark_bridge","ark_pier"]
 func _initialize():
     for key in PROPS:
         var object=load("res://art/"+key+".glb").instantiate()
@@ -11,7 +11,7 @@ func _initialize():
         var after=0
         var cutoff=.014 if key.begins_with("home_") else (.001 if key=="pickup" else .004)
         for part in object.find_children("*","MeshInstance3D",true,false):
-            if part.name.begins_with("Inside") or part.name=="Garden":continue
+            if part.name.begins_with("Inside") or part.name in ["Garden","bridge_glass","gulls"] or part.name.begins_with("detail"):continue
             var t=part.transform
             var parent=part.get_parent()
             while parent and parent!=object:
