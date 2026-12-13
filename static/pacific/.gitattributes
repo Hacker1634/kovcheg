@@ -1,0 +1,6 @@
+*.pck binary
+*.wasm binary
+*.js text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.json text eol=lf

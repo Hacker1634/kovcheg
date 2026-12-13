@@ -190,6 +190,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin ||
       !url.pathname.startsWith("/static/") || !staticFile.test(url.pathname)) return;
+  // Pacific ships independently of the shell. Revalidate its loader and
+  // build.json along with the WASM and PCK via the normal HTTP cache.
+  if (url.pathname.startsWith("/static/pacific/")) return;
   const load = request.headers.has("Range") ? partial(request) : loadResource(request);
   event.respondWith(load.catch(() => fetch(request)));
 });

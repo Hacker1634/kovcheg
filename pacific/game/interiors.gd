@@ -1,0 +1,401 @@
+extends RefCounted
+## Compact spatial index for the fixed, orthogonal downtown lots.
+## Dimensions below are in the source meshes' local Blender axes and metres.
+var cases:Array[Vector3]=[]
+var case_yaws:Array[float]=[]
+var lamps:Array[Vector3]=[]
+var entries:Array[Vector3]=[]
+var inwards:Array[Vector2]=[]
+var homes:Array[Lot]=[]
+var cells={}
+var concrete:StandardMaterial3D
+
+# Five additional residential positions, in local floor-plan metres. The
+# first two columns are the lot index and floor point, the third is facing.
+# Keep them first so the original case rewards and rival assignments stay put.
+const ROOM_CASES=[
+    [1,Vector2(-11.21,3.54),Vector2.RIGHT],
+    [0,Vector2(-7.65,.55),Vector2.DOWN],
+    [7,Vector2(-11.18,3.36),Vector2.RIGHT],
+    [10,Vector2(-7.89,.57),Vector2.DOWN],
+    [5,Vector2(-11.17,3.68),Vector2.RIGHT]
+]
+
+func finish_cases():
+    for i in ROOM_CASES.size():
+        var spot=ROOM_CASES[i]
+        var lot=homes[spot[0]]
+        var p:Vector2=spot[1]
+        var face=lot.transform.basis_xform(spot[2])
+        cases.insert(i,lot.world(p.x,p.y,lot.height(p)))
+        case_yaws.insert(i,rad_to_deg(atan2(face.x,face.y)))
+
+# Each path is a connected box of valid player centres. Split at doors and
+# furniture so a runner can slide along the jamb without entering a wall.
+# Vector4 limits are xmin, xmax, ymin, ymax in the local horizontal plane.
+const HOME=[
+    Vector4(-11.525,-5.855,.235,1.955),
+    Vector4(-11.525,-10.075,1.95,4.025),
+    Vector4(-7.825,-6.425,1.95,4.025),
+    Vector4(-11.525,-6.425,3.565,4.025),
+    Vector4(-5.86,-4.88,.075,1.185),
+    Vector4(-4.945,-3.82,-.33,4.955),
+    Vector4(-3.83,.01,.30,.96),
+    Vector4(-11.285,-4.995,-4.385,-1.965),
+    Vector4(-5.01,.01,-4.545,-1.885)
+]
+const DINER=[
+    Vector4(-.01,2.8,-5.462,-4.352),
+    Vector4(2.715,9.685,-6.075,-4.045),
+    Vector4(2.715,5.995,-4.05,-2.965),
+    Vector4(4.215,5.995,-2.97,6.075),
+    Vector4(5.99,9.685,4.985,6.075),
+    Vector4(9.115,9.685,-4.05,4.99)
+]
+
+# For visibility and camera use the actual wall, header, furniture and glass
+# heights. Each record is [xmin, xmax, ymin, ymax, bottom, top].
+const HOUSE_SOLIDS=[
+    [-12.81,-12.63,-5.53,5.56,-.1,4.49],
+    [-12.81,-5.31,5.38,5.56,-.1,4.49],
+    [-12.81,-4.41,-5.53,-5.35,-.1,4.15],
+    [-12.81,-4.41,-1.07,-.69,-.1,4.49],
+    [-5.49,-5.31,-.87,-.29,-.1,4.49],
+    [-5.49,-5.31,1.55,5.56,-.1,4.49],
+    [-5.49,-5.31,-.29,1.55,3.99,4.49],
+    [-4.65,-4.25,-5.53,-4.91,-.1,4.15],
+    [-4.65,-4.25,-1.52,-.89,-.1,4.15],
+    [-4.65,-4.25,-4.91,-1.52,3.43,4.15],
+    # Rear counters stop below the glass. Only the tall shelving between
+    # windows reaches the upper cupboards.
+    [-12.63,-11.89,-.69,5.38,1.54,2.428],
+    [-12.63,-11.89,-.69,.019,2.428,3.94],
+    [-12.63,-11.89,1.513,2.986,2.428,3.94],
+    [-12.63,-11.89,4.528,5.38,2.428,3.94],
+    [-10.88,-7.,-.69,-.13,1.54,2.64],
+    [-10.82,-7.16,4.39,5.38,1.54,2.64],
+    [-9.71,-8.19,2.32,3.20,1.54,2.24],
+    [-6.06,-5.49,2.24,4.87,1.54,2.34],
+    [-9.11,-6.18,-5.35,-4.75,.94,3.39],
+    [-9.35,-6.82,-1.60,-1.07,.94,3.39],
+    [-12.61,-11.65,-5.35,-1.07,.94,3.54],
+    [-4.41,-.36,-5.28,-5.10,-.1,1.12],
+    [-4.41,-.36,-1.31,-1.12,-.1,1.04],
+    [-3.49,-3.27,-.82,-.11,1.38,2.58],
+    [-3.49,-3.27,1.36,5.48,1.38,2.58],
+    [-5.31,-3.27,-.82,-.64,1.38,2.58],
+    [-5.31,-3.27,5.30,5.48,1.38,2.58],
+    [-3.57,-3.19,-.41,-.03,1.54,4.33],
+    [-3.57,-3.19,1.29,1.68,1.54,4.33],
+    [-3.57,-3.19,3.37,3.75,1.54,4.33],
+    [-3.57,-3.19,5.17,5.52,1.54,4.33]
+]
+const DINER_SOLIDS=[
+    [2.26,2.43,-8.14,-5.827,-.2,4.21],
+    [2.26,2.43,-3.987,8.14,-.2,4.21],
+    [2.35,10.18,8.04,8.2,-.2,4.21],
+    [2.35,10.18,-8.2,-8.04,-.2,4.21],
+    [10.05,10.29,-8.2,8.2,-.2,4.21],
+    [1.50,2.52,-7.207,-5.827,-.2,4.07],
+    [1.50,2.52,-3.987,-2.607,-.2,4.07],
+    [1.53,2.71,-5.827,-3.987,3.86,4.07],
+    [2.4,3.85,-2.60,6.50,1.16,2.52],
+    [3.36,10.05,-7.90,-6.44,1.16,2.52],
+    [3.36,10.05,6.44,7.90,1.16,2.52],
+    [7.10,8.75,-3.68,4.62,1.16,2.28],
+    [6.36,7.10,-3.37,4.32,1.16,2.02]
+]
+const DOOR=.63
+const DRIVE=-3.215
+const CAFE=-4.907
+
+# One record per actual opening. Local coordinates follow the Blender floor
+# plan. The pane state belongs to this lot, even when two lots share a GLB.
+class Pane:
+    var center:Vector2
+    var normal:Vector2
+    var tangent:Vector2
+    var half:float
+    var bottom:float
+    var top:float
+    var broken=false
+    var vault=false
+    var view:MeshInstance3D
+
+    func _init(c:Vector2,n:Vector2,width:float,low:float,high:float,passage=false):
+        center=c
+        normal=n
+        tangent=Vector2(-n.y,n.x)
+        half=.5*width
+        bottom=low
+        top=high
+        vault=passage
+
+    func covers(p:Vector2,h:float,margin=0.)->bool:
+        var delta=p-center
+        return (absf(normal.dot(delta))<=.091+margin and absf(tangent.dot(delta))<=half-margin
+            and h>=bottom+margin and h<=top-margin)
+
+class Lot:
+    var diner=false
+    var transform:Transform2D
+    var inverse:Transform2D
+    var base:float
+    var bridge=0.
+    var paths:Array[Rect2]=[]
+    var bounds:Rect2
+    var solids:Array[AABB]=[]
+    var camera_boxes:Array[AABB]=[]
+    var panes:Array[Pane]=[]
+    var first:int
+    var walk_start:float
+
+    func world(x:float,y:float,h:float)->Vector3:
+        var w=transform*Vector2(x,y)
+        return Vector3(w.x,base+h,w.y)
+
+    func path(x0:float,x1:float,y0:float,y1:float):
+        paths.append(Rect2(x0,y0,x1-x0,y1-y0))
+
+    func height(p:Vector2)->float:
+        if diner:
+            if p.x>=1.708:return 1.16
+            var approach=-p.y*.125
+            if p.x<.008:return approach
+            return maxf(approach,.576+.146*floorf((p.x-.008)/.34))
+        if p.x>=0.:
+            if bridge>0.:return -.125*p.y*clampf(1.-p.x/bridge,0.,1.)
+            return -.125*p.y
+        if p.y< -1.:
+            return lerpf(-.125*p.y,.94,minf(1.,-p.x/4.41))
+        if p.x<=-3.27:return 1.54
+        if p.x>-.47:return lerpf(-.125*p.y,-.07875,-p.x/.47)
+        return -.07875+.161875*clampf(ceilf((-.47-p.x)*9./2.8),1.,9.)
+
+    func ceiling(p:Vector2)->float:
+        if diner:
+            if p.x<1.53:return INF
+            if p.x<2.71:return 3.86
+            return 4.07
+        if p.y< -1.:
+            if p.x> -4.25:return INF
+            if p.x> -4.65:return 3.43
+            return 3.55 if p.x> -7.65 else 4.15
+        if p.x> -3.2:return INF
+        if p.x> -5.31:return 4.07
+        if p.x> -5.49:return 3.99
+        return 4.49
+
+    func contains(p:Vector2,extra:float)->bool:
+        if diner:
+            return (p.x>=2.35-extra and p.x<=10.05+extra and absf(p.y)<=8.04+extra) or (
+                p.x>=walk_start-extra and p.x<=2.4 and absf(p.y-CAFE)<=1.30+extra)
+        if p.x< -12.81-extra or p.x>walk_start+extra:return false
+        if p.y< -1.:
+            return absf(p.y-DRIVE)<=(2.30 if p.x< -4.41 else 1.90)+extra
+        return absf(p.y-DOOR)<=.78+extra or (p.x<=-3.27+extra and p.y>=-.87-extra and p.y<=5.56+extra)
+
+    func glass(p:Vector2,h:float,margin=0.)->bool:
+        if diner:
+            if margin>0.:return false
+            if h<2.222 or h>4.09:return false
+            if p.x>=2.25 and p.x<=2.44 and ((p.y>=-7.03 and p.y<=-6.60) or (p.y>=-3.22 and p.y<=7.03)):return true
+            return absf(p.y)>=8.04 and p.x>=3.36 and p.x<=9.57
+        for pane in panes:
+            if pane.broken and pane.covers(p,h,margin):return true
+        return false
+
+    func intersects(p:Vector2,h:float,r:float)->bool:
+        var pt=Vector3(p.x,p.y,h)
+        var boxes=camera_boxes if r>0. else solids
+        for box in boxes:
+            if not box.has_point(pt):continue
+            if glass(p,h,r):continue
+            return true
+        if not contains(p,.22 if r>0. else 0.):return false
+        var floor_y=height(p)
+        if h<floor_y+(.221 if r>0. else 0.) or h>=ceiling(p)-r:return true
+        if r==0. or h<floor_y+1.10+r:
+            if diner and p.x>=.17 and p.x<1.91 and absf(absf(p.y-CAFE)-1.299)<.052+r:return h<floor_y+1.10+r
+            if not diner and p.x>=-3.27 and p.x<-.46 and absf(absf(p.y-DOOR)-.776)<.07+r:return h<floor_y+1.04+r
+        return false
+
+func key(p:Vector2)->int:
+    return floori(p.x*.125)*256+floori(p.y*.125)
+
+func register_building(obj:Node3D,kind:String,camera_radius:float):
+    var lot=Lot.new()
+    var t=obj.global_transform
+    var x=Vector2(t.basis.x.x,t.basis.x.z).round()
+    var y=-Vector2(t.basis.z.x,t.basis.z.z).round()
+    var origin=Vector2(t.origin.x,t.origin.z)
+    lot.transform=Transform2D(x,y,origin)
+    lot.inverse=lot.transform.affine_inverse()
+    lot.diner=kind=="diner"
+    lot.base=t.origin.y
+    lot.first=entries.size()
+    var cross_road=absf(x.y)>.9
+    if cross_road:
+        lot.bridge=absf(origin.y+30.)-6.1
+        bridge(obj,lot,-.146,1.409)
+        bridge(obj,lot,-5.116,-1.318)
+    # Join the actual sidewalk or cross street with a small overlap.
+    lot.walk_start=lot.bridge+1.66 if cross_road else absf(origin.x)-6.75
+    if lot.diner:lot.walk_start=-lot.walk_start
+    for b in (DINER if lot.diner else HOME):
+        lot.path(b.x,b.y,b.z,b.w)
+    if lot.diner:
+        lot.path(lot.walk_start,.015,CAFE-.86,CAFE+.86)
+        lot.bounds=Rect2(lot.walk_start-.4,-8.6,11.-lot.walk_start,17.2)
+        entries.append(lot.world(-.57,CAFE,-.125*CAFE))
+        inwards.append(x)
+        cases.append(lot.world(9.34,-5.27,1.16))
+        cases.append(lot.world(5.,5.55,1.16))
+        case_yaws.append(rad_to_deg(atan2(-x.x,-x.y)))
+        case_yaws.append(case_yaws.back())
+        for lamp in [Vector3(4.93,-4.91,3.486),Vector3(4.93,.39,3.486),Vector3(4.93,5.53,3.486),Vector3(7.74,-3.03,3.256),Vector3(7.74,.95,3.256),Vector3(7.74,2.94,3.256)]:
+            lamps.append(lot.world(lamp.x,lamp.y,lamp.z))
+    else:
+        homes.append(lot)
+        lot.panes.append(Pane.new(Vector2(-5.4,3.54),Vector2.RIGHT,2.513,2.166,4.14,true))
+        for cx in [-7.27,-10.984]:
+            lot.panes.append(Pane.new(Vector2(cx,5.47),Vector2.DOWN,1.466,2.338,3.858))
+        for cy in [.75,3.778]:
+            lot.panes.append(Pane.new(Vector2(-12.72,cy),Vector2.LEFT,1.45,2.394,3.874))
+        if kind=="home_yellow":
+            var fridge=AABB(Vector3(-12.63,.019,2.428),Vector3(.774,.483,1.226))
+            lot.solids.append(fridge)
+            lot.camera_boxes.append(fridge.grow(camera_radius))
+        lot.path(-.02,lot.walk_start,.30,.96)
+        lot.path(-.02,lot.walk_start,-4.545,-1.885)
+        lot.bounds=Rect2(-13.15,-5.95,lot.walk_start+13.55,11.9)
+        for fy in [DOOR,DRIVE]:
+            var px=lot.bridge+1.57 if cross_road else .63
+            entries.append(lot.world(px,fy,-.096 if cross_road else -.125*fy))
+            inwards.append(-x)
+            case_yaws.append(rad_to_deg(atan2(x.x,x.y)))
+        cases.append(lot.world(-10.72,.76,1.54))
+        cases.append(lot.world(-10.4,-3.22,.94))
+        for lamp in [Vector3(-7.36,1.03,4.06),Vector3(-10.48,3.25,4.06),Vector3(-5.839,-3.21,3.15),Vector3(-9.8,-3.21,3.66)]:
+            lamps.append(lot.world(lamp.x,lamp.y,lamp.z))
+        # Two end lots need a short strip past the main street's barricades.
+        if not cross_road and origin.x<0.:
+            if origin.y>7.:
+                lot.path(.07,2.42,-4.545,-.18)
+            if origin.y< -54.:
+                lot.path(.07,2.42,-1.26,.96)
+    for box in (DINER_SOLIDS if lot.diner else HOUSE_SOLIDS):
+        var shape=AABB(Vector3(box[0],box[2],box[4]),Vector3(box[1]-box[0],box[3]-box[2],box[5]-box[4]))
+        lot.solids.append(shape)
+        lot.camera_boxes.append(shape.grow(camera_radius))
+    var world_rect=lot.transform*lot.bounds
+    for i in range(floori(world_rect.position.x*.125),floori(world_rect.end.x*.125)+1):
+        for j in range(floori(world_rect.position.y*.125),floori(world_rect.end.y*.125)+1):
+            var idx=i*256+j
+            if not cells.has(idx):cells[idx]=[]
+            cells[idx].append(lot)
+
+func project(pt:Vector2,street_limit:Vector2)->Vector2:
+    var best=street_limit
+    var distance=pt.distance_squared_to(best)
+    if distance==0.:return pt
+    var group=cells.get(key(pt))
+    if group==null:return best
+    for lot:Lot in group:
+        var p=lot.inverse*pt
+        if not lot.bounds.has_point(p):continue
+        for path in lot.paths:
+            var q=p.clamp(path.position,path.end)
+            var d=p.distance_squared_to(q)
+            if d==0.:return pt
+            if d<distance:
+                distance=d
+                best=lot.transform*q
+    return best
+
+func entry_for(pt:Vector2)->Vector3:
+    var group=cells.get(key(pt))
+    if group!=null:
+        for lot:Lot in group:
+            var p=lot.inverse*pt
+            if not lot.bounds.has_point(p) or not lot.contains(p,0.):continue
+            if lot.diner:
+                if p.x>=0.:return entries[lot.first]
+            elif p.x<=lot.bridge:
+                return entries[lot.first+int(p.y< -1.)]
+    return Vector3.INF
+
+func ground(pt:Vector2,street_y:float)->float:
+    if absf(pt.x)<5.:return street_y
+    var group=cells.get(key(pt))
+    if group!=null:
+        for lot:Lot in group:
+            var p=lot.inverse*pt
+            if not lot.bounds.has_point(p) or not lot.contains(p,.22):continue
+            if lot.bridge>0. and p.x>lot.bridge+1.:
+                return lerpf(-3.029,-3.125,smoothstep(lot.bridge+1.,lot.bridge+1.19,p.x))
+            return lot.base+lot.height(p)
+    return street_y
+
+func overhead(pt:Vector2)->float:
+    var group=cells.get(key(pt))
+    if group!=null:
+        for lot:Lot in group:
+            var p=lot.inverse*pt
+            if not lot.bounds.has_point(p) or not lot.contains(p,.0):continue
+            # Test the leading edge of the head before crossing a low lintel.
+            var ceiling=lot.ceiling(p)
+            ceiling=minf(ceiling,lot.ceiling(p+Vector2(.19,0.)))
+            ceiling=minf(ceiling,lot.ceiling(p-Vector2(.19,0.)))
+            return lot.base+ceiling
+    return INF
+
+func blocked(pos:Vector3,r:float,horizon:bool)->bool:
+    if absf(pos.x)<5.:return false
+    var pt=Vector2(pos.x,pos.z)
+    var group=cells.get(key(pt))
+    if group!=null:
+        for lot:Lot in group:
+            var p=lot.inverse*pt
+            if not lot.bounds.has_point(p):continue
+            if lot.intersects(p,pos.y-lot.base,r):return true
+            if horizon and lot.contains(p,.22):horizon=false
+    return horizon
+
+func quad(st:SurfaceTool,a:Vector3,b:Vector3,c:Vector3,d:Vector3,shade:float):
+    st.set_color(Color(shade,shade,shade))
+    for p in [a,c,b,a,d,c]:
+        st.add_vertex(p)
+
+func bridge(obj:Node3D,lot:Lot,y0:float,y1:float):
+    if lot.bridge<=0.:return
+    if concrete==null:
+        concrete=StandardMaterial3D.new()
+        concrete.albedo_color=Color("#d6c8b3")
+        concrete.roughness=.92
+        concrete.vertex_color_use_as_albedo=true
+        concrete.cull_mode=BaseMaterial3D.CULL_DISABLED
+    var st=SurfaceTool.new()
+    st.begin(Mesh.PRIMITIVE_TRIANGLES)
+    st.set_material(concrete)
+    var count=ceili(lot.bridge/.52)
+    var tiles=2 if y0> -1. else 4
+    for i in count:
+        var a=lot.bridge*i/count
+        var b=lot.bridge*(i+1)/count
+        for j in tiles:
+            var lo=lerpf(y0,y1,float(j)/tiles)
+            var hi=lerpf(y0,y1,float(j+1)/tiles)
+            var v1=Vector3(a,lot.height(Vector2(a,lo)),-lo)
+            var v2=Vector3(b,lot.height(Vector2(b,lo)),-lo)
+            var v3=Vector3(b,lot.height(Vector2(b,hi)),-hi)
+            var v4=Vector3(a,lot.height(Vector2(a,hi)),-hi)
+            quad(st,v1,v2,v3,v4,.91+.022*((i*7+j)%5))
+            if j==0:quad(st,v2,v1,v1+Vector3.DOWN*1.6,v2+Vector3.DOWN*1.6,.65)
+            if j==tiles-1:quad(st,v4,v3,v3+Vector3.DOWN*1.6,v4+Vector3.DOWN*1.6,.65)
+            if i==count-1:quad(st,v3,v2,v2+Vector3.DOWN*.20,v3+Vector3.DOWN*.20,.65)
+    st.generate_normals()
+    var instance=MeshInstance3D.new()
+    instance.name="Walkway" if y0> -1. else "Driveway"
+    instance.mesh=st.commit()
+    obj.add_child(instance)

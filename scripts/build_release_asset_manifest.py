@@ -46,7 +46,7 @@ if (release / "pages" / "gift-opening.js").is_file():
 preload = paths
 if "--defer-arcade" in sys.argv[3:]:
     game_media = re.compile(r"(?:^|/)media/(?:arcade|arena|casino|courier|kovzone)/")
-    game_modules = re.compile(r"^games/(?:arcade-reward-feedback|arena-|casino|courier-|ice-|kovzone[-.]|polar-express|runner-|snow-arena|snow-courier|thin-ice|train-)")
+    game_modules = re.compile(r"^games/(?:arcade-reward-feedback|arena-|casino|courier-|ice-|kovzone[-.]|pacific\.js$|polar-express|runner-|snow-arena|snow-courier|thin-ice|train-)")
     game_css = {"casino.css", "casino-fx.css", "courier.css", "snow-arena.css", "thin-ice.css", "polar-express.css", "kovzone.css"}
     game_covers = re.compile(r"(?:^|/)media/arcade/[^/]+\.webp$")
     shared = {"games/kovzone-renderer/three.module.min.js", "games/kovzone-renderer/three.core.min.js", "games/game-audio.js"}
@@ -68,7 +68,7 @@ if (release / "games" / "item-art.js").is_file():
         r"|(?:^|/)(?:beta-token|beta-token-still)\.webp$"
     )
     preload = {path for path in preload if path.startswith("media/item-frames/") or not replaced_posters.search(path.split("?", 1)[0])}
-(release / "preload.json").write_text(json.dumps(sorted(preload), separators=(",", ":")) + "\n", encoding="utf-8")
+(release / "preload.json").write_bytes((json.dumps(sorted(preload), separators=(",", ":")) + "\n").encode("utf-8"))
 versions = {}
 hashes = {}
 raw_models = {url.removesuffix(".gz") for url in paths if url.endswith(".bin.gz")}
@@ -87,5 +87,5 @@ for url in sorted(paths | raw_models | shared | {"preload.json"}):
     if file not in hashes:
         hashes[file] = hashlib.sha256(file.read_bytes()).hexdigest()
     versions[quote(source, safe="/") + query + version] = hashes[file]
-(release / "asset-versions.json").write_text(json.dumps(versions, separators=(",", ":")) + "\n", encoding="utf-8")
+(release / "asset-versions.json").write_bytes((json.dumps(versions, separators=(",", ":")) + "\n").encode("utf-8"))
 print(f"{len(paths)} bundled and static assets")

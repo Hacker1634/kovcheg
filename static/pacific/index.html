@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#071928">
+  <title>Pacific · Battle Royale</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="shell.css">
+</head>
+<body>
+  <canvas id="canvas" tabindex="0" aria-label="Pacific · Бэйвью"></canvas>
+  <main id="loading">
+    <button id="leave" type="button" aria-label="Вернуться к играм">‹&ensp;Игры</button>
+    <div id="copy">
+      <div class="location">Бэйвью &nbsp; / &nbsp; 1 игрок + 5 ботов</div>
+      <h1>PACIFIC</h1>
+      <div class="mode">BATTLE ROYALE</div>
+      <div id="track" role="progressbar" aria-label="Загрузка игры" aria-valuemin="0" aria-valuemax="100">
+        <i></i>
+      </div>
+      <div class="state"><span id="label" role="status">Загружаем игру…</span><strong id="percent"></strong></div>
+      <button id="retry" type="button" hidden>Повторить</button>
+    </div>
+    <a id="credits" href="credits.txt" target="_blank" rel="noopener">Авторы и лицензии</a>
+  </main>
+  <script defer src="bayview.js"></script>
+  <script defer src="play.js"></script>
+</body>
+</html>
