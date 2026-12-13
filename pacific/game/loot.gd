@@ -4,6 +4,7 @@ enum Phase { STOWED, FALLING, READY, TAKEN }
 const REACH=2.24
 const FLIGHT=.76
 var phase=Phase.STOWED
+var level_id:int=0
 var model:Node3D
 var core=-1
 var ammo=false
@@ -56,6 +57,7 @@ func reset():
     mark.hide()
 
 func launch(hero,center:Vector2,used:Array):
+    level_id=hero.level_id
     # Separate the landing points across the approach so the player can see both.
     var towards=center.direction_to(hero.at)
     var across=Vector2(towards.y,-towards.x)
@@ -77,10 +79,10 @@ func launch(hero,center:Vector2,used:Array):
                 var raw=center+(towards*cos(angle)+across*side*sin(angle))*distance
                 var delta=raw-hero.at
                 if pass_idx==0 and (delta.length()>REACH-.055 or delta.length()<.57):continue
-                var p=hero.clamp_obstacles(raw)
+                var p=hero.clamp_obstacles(raw,level_id)
                 if pass_idx==0 and p.distance_squared_to(raw)>.001:continue
                 if hero.interiors.entry_for(p)!=room:continue
-                if absf(hero.ground(p)-start.origin.y+.51)>.44:continue
+                if absf(hero.ground(p,level_id)-start.origin.y+.51)>.44:continue
                 delta=p-hero.at
                 var overlap=false
                 for other in used:
@@ -96,15 +98,15 @@ func launch(hero,center:Vector2,used:Array):
         if best<INF:break
     if best==INF:place=hero.at
     used.append(place)
-    floor_pos=Vector3(place.x,hero.ground(place),place.y)
+    floor_pos=Vector3(place.x,hero.ground(place,level_id),place.y)
     mark.position=floor_pos+Vector3.UP*.021
     var dz=Vector2(0.,.20)
-    mark.rotation.x=-atan((hero.ground(place+dz)-hero.ground(place-dz))/.4)
+    mark.rotation.x=-atan((hero.ground(place+dz,level_id)-hero.ground(place-dz,level_id))/.4)
     phase=Phase.FALLING
     time=-delay
 
 func can_take(hero):
-    return phase==Phase.READY and hero.at.distance_squared_to(place)<=REACH*REACH and hero.rise<.12 and hero.interiors.entry_for(place)==hero.interiors.entry_for(hero.at)
+    return phase==Phase.READY and level_id==hero.level_id and hero.at.distance_squared_to(place)<=REACH*REACH and hero.rise<.12 and absf(hero.ground(hero.at,level_id)-floor_pos.y)<.65 and hero.interiors.entry_for(place)==hero.interiors.entry_for(hero.at)
 
 func take(who=null):
     collector=who

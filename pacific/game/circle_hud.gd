@@ -68,7 +68,7 @@ func _process(_dt):
     mat.set_shader_parameter("look",Vector2.UP.rotated(-hero.camera_yaw()))
     mat.set_shader_parameter("danger",g.outside)
     mat.set_shader_parameter("training",g.playing())
-    atlas.queue_redraw()
+    atlas.refresh()
 
 func start_rect():
     return Rect2(pad+Vector2(193 if mobile else 154,104 if mobile else 90),Vector2(213,64) if mobile else Vector2(198,46))
@@ -134,7 +134,7 @@ func press(pos):
         g.start_circle()
         return true
     if g.nearby!=null:
-        for item in g.drops:
+        for item in g.active_drops:
             if not item.can_take(hero) or hero.cam.is_position_behind(item.model.global_position):continue
             var screen=hero.cam.unproject_position(item.model.global_position)
             if screen.distance_to(pos)<(58. if mobile else 45.):
@@ -292,6 +292,9 @@ func objective():
             title="ЗА ГРАНИЦЕЙ ЗОНЫ"
             task="Вернитесь в круг"
         w+=65
+    if not g.stairs_hint.is_empty() and not g.outside and not g.nearby:
+        task=g.stairs_hint
+        if not playing:title="БЭЙВЬЮ    /    "+("2 ЭТАЖ" if hero.level_id==1 else "ЛЕСТНИЦА")
     if not g.street.selector.visible:
         plate(Rect2(pad,Vector2(w,h)),GLASS,13)
         var center=pad+Vector2(38,h*.5)
@@ -351,7 +354,7 @@ func waypoint():
     var d=hero.at.distance_to(dest)
     if not collect and d<4.2:return
     var color=GOLD if collect else MINT
-    var goal=Vector3(dest.x,hero.ground(dest)+(1.34 if collect else 1.65),dest.y)
+    var goal=Vector3(dest.x,hero.ground(dest,hero.level_id)+(1.34 if collect else 1.65),dest.y)
     var camera=hero.cam
     var pos=Vector2.ZERO
     var offset=(dest-hero.at).rotated(hero.camera_yaw())

@@ -18,6 +18,7 @@ var touch_layout=preload("res://touch_layout.gd").new()
 var quality_menu
 var high_quality=false
 var quality_meshes=[]
+var district_render=preload("res://block_render.gd").new()
 var current_view = 0
 var catalog = {}
 var materials = {}
@@ -103,8 +104,9 @@ func place(key:String,x:float=0,s:float=0,dy:float=0,yaw:float=0,size:float=1)->
         if web:
             web_detail(part,key)
         if (mobile or web) and key!="coast":
-            var casts=key in ["oak","willow","palm_far","hedge","garden","cache","barricade","worksign"]
+            var casts=key in ["oak","willow","palm_far","hedge","garden","cache"]
             quality_meshes.append([part,0.,0.,0,casts])
+    if web or mobile:district_render.prepare(obj,key,not web)
     return obj
 
 func web_detail(part:MeshInstance3D,key:String):
@@ -219,7 +221,7 @@ func register_house(model,key):
         if part.name.begins_with("Inside"):
             part.visibility_range_end=18. if web else (27. if mobile else 48.)
             part.visibility_range_end_margin=2.
-        if key.begins_with("home_") and not part.name.begins_with("Inside"):
+        if not (mobile or web) and key.begins_with("home_") and not part.name.begins_with("Inside"):
             part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 func furnish_lights():
@@ -310,24 +312,25 @@ func district():
     for pair in [[7.16,22.68,1.17],[-7.24,7.63,.93],[-8.23,37.7,1.21],[8.05,47.7,.72],[-7.55,49.8,.89]]:
         place("palm",pair[0],pair[1],.14,randf_range(-120,120),pair[2])
     for side in [-1,1]:
+        place("palm",6.87*side,63.9,.15,side*33.,.95)
         for i in range(6):
-            place("hedge",side*randf_range(9.,11.),58.+i*12.,.1,randf_range(0,360),randf_range(2.2,4.6))
+            place("hedge",side*randf_range(9.,11.),74.+i*12.,.1,randf_range(0,360),randf_range(2.2,4.6))
         for i in range(4):
-            var tree=place("oak",side*randf_range(10.,15.),71.+i*24.+randf_range(-6.,6.),.1,randf_range(-130,130),randf_range(1.34,2.36))
+            var tree=place("oak",side*randf_range(10.,15.),79.+i*24.+randf_range(-4.,4.),.1,randf_range(-130,130),randf_range(1.34,2.36))
             for node in tree.find_children("*","MeshInstance3D",true,false):
                 node.lod_bias=.18
                 node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         for i in range(10):
-            place("palm_far",side*randf_range(6.7,9.43),60.+i*13.+randf_range(-3,3),.15,randf_range(-180,180),randf_range(.65,1.26))
+            place("palm_far",side*randf_range(6.7,9.43),74.+i*13.+randf_range(-2,2),.15,randf_range(-180,180),randf_range(.65,1.26))
         for seed_pos in ([10.22,22.,47.] if side<0 else [5.3,6.2,22.12,23.]):
             place("hedge",side*7.54,seed_pos,.13,randf_range(-150,150),randf_range(.54,.91))
             place("garden",side*7.08,seed_pos-.42,.14,randf_range(-150,150),randf_range(.81,1.47))
 
 
-    # The rotating camera also sees the cross street and the far side of the hill.
+    # The four cross-street lots on each side share the same sidewalk grade.
     for sign_x in [-1,1]:
         for lot in [[26.,22.2,90.,"rose"],[40.,22.3,90.,"blue"],[30.,38.,-90.,"yellow"],[47.,38.,-90.,"blue"],[60.,29.,0. if sign_x<0 else 180.,"rose"]]:
-            if lot[0] in [26.,30.]:
+            if lot[0] in [26.,30.,40.,47.]:
                 var home=place("home_"+lot[3],sign_x*lot[0],lot[1],.12,lot[2])
                 home.position.y=-3.029
                 register_house(home,"home_"+lot[3])
@@ -336,20 +339,18 @@ func district():
             for item in backdrop.find_children("*","MeshInstance3D",true,false):
                 item.lod_bias=.14
                 item.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        for distance in [17.,38.,52.]:
+        for distance in [17.,36.,52.]:
             place("palm_far",distance*sign_x,24.62 if distance==17. else 23.5,.14,distance*6.,1.)
             place("palm_far",(distance+5.)*sign_x,36.57,.14,distance*22.,.79)
     var crest=place("house_rose",.05,-39.9,.05,90.)
     for mesh in crest.find_children("*","MeshInstance3D",true,false):
         mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         mesh.lod_bias=.18
-    # Close the uphill sight line behind the starting position.
-    for lot in [[-8.01,-21.3,"yellow"],[8.55,-17.68,"rose"],[8.55,-30.68,"yellow"]]:
-        var home=place("house_"+lot[2],lot[0],lot[1],.154,0 if lot[0]<0 else 180)
+    # Extend the playable blocks to the crest and the bay overlook.
+    for lot in [[-8.01,-21.3,"yellow"],[8.55,-17.68,"rose"],[8.55,-30.68,"yellow"],[8.55,55.1,"blue"]]:
+        var home=place("home_"+lot[2],lot[0],lot[1],.154,0 if lot[0]<0 else 180)
         if lot[0]>0:home.scale.z=-1.
-        for mesh in home.find_children("*","MeshInstance3D",true,false):
-            mesh.lod_bias=.18
-            mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        register_house(home,"home_"+lot[2])
     for p in [[-6.15,-5.95,.98],[6.68,-10.,.79],[-6.72,-22.,.81],[6.24,-26.,1.07],[-5.68,-32.5,.75]]:
         place("palm_far",p[0],p[1],.145,p[1]*18.,p[2])
     for p in [[-6.88,-14.5,1.66],[7.09,-20.4,1.7],[-5.92,-36.8,2.1],[6.71,-32.7,1.62]]:
@@ -393,7 +394,11 @@ func set_quality(high:bool,save=true):
     for row in quality_meshes:
         var mesh=row[0]
         if not is_instance_valid(mesh):continue
-        mesh.lod_bias=maxf(row[1],1.) if high else row[1]
+        mesh.lod_bias=(maxf(row[1],1.) if high else row[1])
+        if high and web and row[1]<.5:
+            # Keep fine silhouettes on nearby foliage. The fine detail of
+            # trees a block away projects to less than one pixel.
+            mesh.lod_bias=maxf(.48,row[1]*1.65)
         if row[2]>0.:mesh.visibility_range_end=row[2]*1.65 if high else row[2]
         mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if high and row[4] else row[3]
     if save and not bench and not "--web-test" in OS.get_cmdline_user_args():
@@ -407,8 +412,8 @@ func setup_quality():
     if not (web or mobile) or not pilot.available:return
     if mobile:touch_layout.setup(self)
     var prefs=ConfigFile.new()
-    var saved=prefs.load("user://graphics.cfg")==OK and prefs.get_value("video","high",false)
-    if bench or "--web-test" in OS.get_cmdline_user_args():saved=false
+    var saved=prefs.load("user://graphics.cfg")!=OK or prefs.get_value("video","high",true)
+    if bench or "--web-test" in OS.get_cmdline_user_args():saved=true
     set_quality(saved or "--high-quality" in OS.get_cmdline_user_args(),false)
     get_viewport().size_changed.connect(fit_detail)
     quality_menu=preload("res://quality_menu.gd").new()
@@ -417,6 +422,7 @@ func setup_quality():
 
 func _ready():
     seed(213)
+    if mobile and not web:get_viewport().use_occlusion_culling=true
     if web:
         var viewport=get_viewport()
         viewport.msaa_3d=Viewport.MSAA_DISABLED

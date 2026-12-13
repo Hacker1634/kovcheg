@@ -33,19 +33,30 @@ func setup(g):
     var pane_mesh=make_glass()
     shard=make_shard()
     for lot in pilot.interiors.homes:
-        for pane in lot.panes:
-            var view=MeshInstance3D.new()
-            view.mesh=pane_mesh
+        # Draw eleven independent windows in one instanced pass per house.
+        var batch=MultiMesh.new()
+        batch.transform_format=MultiMesh.TRANSFORM_3D
+        batch.mesh=pane_mesh
+        batch.instance_count=lot.panes.size()
+        var panes=MultiMeshInstance3D.new()
+        panes.multimesh=batch
+        panes.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        panes.visibility_range_end=48. if game.street.mobile else 72.
+        panes.visibility_range_end_margin=3.
+        backing.add_child(panes)
+        for i in lot.panes.size():
+            var pane=lot.panes[i]
+            var view=Node3D.new()
             view.name="PictureWindow" if pane.vault else "Sash"
-            view.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-            view.visibility_range_end=48. if game.street.mobile else 72.
-            view.visibility_range_end_margin=3.
             backing.add_child(view)
             var n=lot.transform.basis_xform(pane.normal)
             view.position=lot.world(pane.center.x,pane.center.y,(pane.bottom+pane.top)*.5)
             view.rotation.y=atan2(n.x,n.y)
             view.scale=Vector3(pane.half*2.,pane.top-pane.bottom,1.)
             pane.view=view
+            pane.batch=batch
+            pane.index=i
+            batch.set_instance_transform(i,view.transform)
 
 func reset():
     if vaulting and pilot.at.distance_to(takeoff)<3.:
@@ -58,6 +69,7 @@ func reset():
     elapsed=0.
     for lot in pilot.interiors.homes:
         for pane in lot.panes:
+            if pane.broken:pane.batch.set_instance_transform(pane.index,pane.view.transform)
             pane.broken=false
             pane.view.show()
     for batch in fragments:batch.node.queue_free()
@@ -138,12 +150,12 @@ func scatter(lot,pane,hit:Vector3):
         var velocity=forward*seed_rng.randf_range(-.48,2.1)+Vector3.UP*seed_rng.randf_range(-.3,1.84)+outward*1.14
         var axis=(tangent*seed_rng.randf_range(-1.,1.)+normal+Vector3.UP*seed_rng.randf()).normalized()
         var size=seed_rng.randf_range(.047,.212)
-        var floor_level=lot.base+1.548-center.y
+        var floor_level=lot.base+(4.728 if pane.bottom>4.49 else 1.548)-center.y
         # First impact with the floor, followed by a short diminishing bounce.
         var impact=(velocity.y+sqrt(velocity.y*velocity.y+23.*(at.y-floor_level)))/11.5
         specs.append([at,velocity,axis,size,impact,seed_rng.randf_range(8.,24.)])
         pieces.set_instance_color(i,Color(.55,.89,1.) if i%3 else Color(1.,.99,.91))
-    fragments.append({"node":node,"specs":specs,"floor":lot.base+1.548-center.y,"time":0.})
+    fragments.append({"node":node,"specs":specs,"floor":lot.base+(4.728 if pane.bottom>4.49 else 1.548)-center.y,"time":0.})
     animate_fragments(fragments.back(),0.)
 
 func animate_fragments(batch,dt):
@@ -179,6 +191,7 @@ func shatter(lot,pane,point:Vector3)->bool:
     if pane.broken:return false
     pane.broken=true
     pane.view.hide()
+    pane.batch.set_instance_transform(pane.index,Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO),pane.view.position))
     scatter(lot,pane,point)
     var sound=game.sounds.get("glass")
     if sound:
@@ -195,6 +208,7 @@ func nearby(jumping=false,unbroken=false):
         var p=lot.inverse*pilot.at
         var facing=lot.inverse.basis_xform(forward)
         for pane in lot.panes:
+            if absf(pilot.actor.position.y+1.35-lot.base-(pane.bottom+pane.top)*.5)>1.05:continue
             if jumping and not pane.vault:continue
             if pane.broken and (unbroken or not pane.vault):continue
             var delta=pane.center-p
@@ -221,7 +235,7 @@ func punch()->bool:
     var pane=pair[1]
     var p=lot.inverse*pilot.at
     var hand=pane.center+pane.tangent*clampf((p-pane.center).dot(pane.tangent),-.54,.54)
-    return shatter(lot,pane,lot.world(hand.x,hand.y,2.966))
+    return shatter(lot,pane,lot.world(hand.x,hand.y,(pane.bottom+pane.top)*.5))
 
 func try_jump()->bool:
     var pair=nearby(true)

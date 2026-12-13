@@ -22,10 +22,13 @@ var turn=0
 var out_cause=""
 var effects=[]
 var tick=0
+var trim_poses=false
+var frustum:Array[Plane]=[]
 
 func setup(game):
     g=game
     hero=g.hero
+    trim_poses=g.street.web or g.street.mobile
     rng.randomize()
     for i in 12:
         var trail=MeshInstance3D.new()
@@ -44,6 +47,7 @@ func reset():
     alive=0
     kills=0
     tick=0
+    frustum.clear()
     hit_time=0.
     opened=0
     looted=0
@@ -56,10 +60,7 @@ func reset():
         item[0].hide()
     hide()
 
-func begin():
-    reset()
-    enabled=true
-    show()
+func prepare_units():
     if not nav:
         nav=preload("res://routes.gd").new()
         nav.setup(hero)
@@ -69,10 +70,30 @@ func begin():
             add_child(u)
             u.setup(self,i)
             units.append(u)
+func begin():
+    reset()
+    enabled=true
+    show()
+    prepare_units()
+    # Reserve distinct upper rooms on opposite approaches. Other runners
+    # start on the street level to keep early encounters varied.
+    var claimed={}
     for i in units.size():
         var start=Starts[i]
         if start.distance_to(hero.at)<4.:start+=Vector2(0.,-5.)
-        units[i].spawn(hero.clamp_obstacles(start),Homes[i])
+        var first=Homes[i]
+        if i==0 or i==4:
+            var nearest=INF
+            for lot in hero.interiors.homes:
+                var id=lot.upper_case
+                if id<0 or claimed.has(id) or not units[i].available_case(id):continue
+                var door=hero.interiors.entries[lot.first]
+                var cost=start.distance_squared_to(Vector2(door.x,door.z))
+                if cost<nearest:
+                    first=id
+                    nearest=cost
+        claimed[first]=true
+        units[i].spawn(hero.clamp_obstacles(start),first)
     alive=units.size()
     for t in g.arena.targets:t.model.hide()
     g.arena.shards.hide()
@@ -151,8 +172,17 @@ func ray(start,dir,limit):
         limit=depth
     return [best,limit]
 
+func near_screen(feet:Vector3)->bool:
+    # A generous border covers the character, gear and short shadows. Test
+    # against one shared frustum so a fast camera turn takes effect immediately.
+    var torso=feet+Vector3.UP
+    for plane in frustum:
+        if plane.distance_to(torso)>3.2:return false
+    return true
+
 func step(dt):
     tick+=1
+    if trim_poses:frustum=hero.cam.get_frustum()
     hit_time=maxf(0.,hit_time-dt)
     for item in effects:
         if item[1]<=0.:continue

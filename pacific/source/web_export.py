@@ -44,6 +44,9 @@ def copy_game(src, dest):
     config=re.sub(r'(?m)^anti_aliasing/quality/.*$', '',config)
     config=config.replace('textures/vram_compression/import_etc2_astc=true','textures/vram_compression/import_etc2_astc=false')
     config=config.replace('directional_shadow/size=4096','directional_shadow/size=2048')
+    # The WebGL port is geometry and draw-call bound on this street.
+    # Let the normal opaque pass populate depth in the same submission.
+    config+='\ndriver/depth_prepass/enable=false\n'
     config+='\n[autoload]\nPacificSession="*res://web_session.gd"\n\n[input_devices]\npointing/emulate_mouse_from_touch=false\n'
     (dest/'project.godot').write_text(config,encoding='utf-8')
 

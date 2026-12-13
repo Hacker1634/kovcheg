@@ -6,6 +6,9 @@
       if (!canvas || typeof canvas.getContext !== 'function') return;
       const getContext = canvas.getContext;
       canvas.getContext = function(kind, ...args) {
+          // Ask hybrid laptops and desktops for their faster adapter. Browsers
+          // can ignore the hint, so never require a particular GPU.
+          if (kind === 'webgl2') args[0] = {...args[0], powerPreference:'high-performance'};
           const gl = getContext.call(this, kind, ...args);
           if (kind !== 'webgl2' || !gl) return gl;
           this.getContext = getContext;

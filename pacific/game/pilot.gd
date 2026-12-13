@@ -7,6 +7,9 @@ const EYE_RADIUS=.155
 # x, z, radius, height above pavement. Trunks follow the centre at torso height.
 const POSTS=[
     Vector4(-5.95,-2.55,.47,8.),
+    Vector4(6.01,15.,.18,7.),Vector4(-6.88,14.5,.39,8.),Vector4(7.09,20.4,.4,8.),
+    Vector4(-6.72,22.,.35,8.),Vector4(6.24,26.,.36,8.),Vector4(-5.68,32.5,.33,8.),
+    Vector4(6.71,32.7,.44,8.),Vector4(-6.87,-63.9,.37,8.),Vector4(6.87,-63.9,.37,8.),
     Vector4(-6.4,-21.,.33,8.),Vector4(6.84,-3.26,.36,8.),
     Vector4(6.58,-51.67,.33,8.),
     Vector4(-7.24,-7.63,.4,8.),Vector4(7.16,-22.68,.45,8.),
@@ -20,6 +23,7 @@ const POSTS=[
     Vector4(5.65,-11.38,.2,.9),Vector4(-5.61,-38.5,.2,.9)
 ]
 const TRUCK=Rect2(5.67,-20.88,2.48,5.06)
+var level_id:int=0
 var cases:Array[Vector2]=[]
 var interiors=preload("res://interiors.gd").new()
 var actor:Node3D
@@ -31,9 +35,11 @@ var at=Vector2(-1.32,-2.47)
 var velocity=Vector2.ZERO
 var orbit=0.0
 var elevation=-.197
+var stair_pitch=0.
 var heading=0.
 var zoom=2.65
 var arm_len=2.65
+var wall_blend=0.
 var shoulder=.68
 var rise=0.
 var upspeed=0.
@@ -135,6 +141,7 @@ func setup(world:Node3D,camera:Camera3D):
     home()
 
 func home():
+    level_id=0
     at=Vector2(-1.32,-2.47)
     velocity=Vector2.ZERO
     orbit=0.
@@ -195,12 +202,12 @@ func leave():
 func register_building(obj:Node3D,key:String):
     interiors.register_building(obj,key,EYE_RADIUS)
 
-func ground(pt:Vector2)->float:
+func ground(pt:Vector2,level:int=0)->float:
     var sidewalk=.154*smoothstep(4.895,5.2,absf(pt.x))*smoothstep(4.92,5.21,absf(pt.y+30.))
     var floor_y=street.level(-pt.y)+sidewalk
     if absf(pt.x)>9. and absf(pt.y+30.)<6.11:
         floor_y=-3.125+.096*smoothstep(4.91,5.10,absf(pt.y+30.))
-    return interiors.ground(pt,floor_y)
+    return interiors.ground(pt,floor_y,level)
 
 func look(delta:Vector2):
     orbit=wrapf(orbit-delta.x,-PI,PI)
@@ -272,20 +279,21 @@ func action(e:InputEvent):
             glance=glance.clamp(Vector2(-2.87,-1.03-elevation),Vector2(2.87,.47-elevation))
         elif e.index==right_id and eye_id==-1:look(e.relative*TOUCH_GAIN*(.62 if focus else 1.))
 
-func street_bounds(pt:Vector2)->Vector2:
+func street_bounds(pt:Vector2,level:int=0)->Vector2:
+    if level==1:return interiors.project(pt,pt,level)
     # Project onto the nearer arm of the intersection, leaving room for the body.
-    var main=pt.clamp(Vector2(-7.01,-55.),Vector2(7.03,10.))
-    var across=pt.clamp(Vector2(-35.,-34.6),Vector2(35.,-25.4))
+    var main=pt.clamp(interiors.MAIN.position,interiors.MAIN.end)
+    var across=pt.clamp(interiors.CROSS.position,interiors.CROSS.end)
     if pt==main or pt==across:return pt
     var limit=main if pt.distance_squared_to(main)<=pt.distance_squared_to(across) else across
     return interiors.project(pt,limit)
 
-func outside_circle(pt:Vector2,center:Vector2,radius:float)->Vector2:
+func outside_circle(pt:Vector2,center:Vector2,radius:float,level:int=0)->Vector2:
     var delta=pt-center
     if delta.length_squared()>=radius*radius:return pt
     if delta==Vector2.ZERO:delta=Vector2.LEFT if center.x>0. else Vector2.RIGHT
     var projected=center+delta.normalized()*radius
-    var q=street_bounds(projected)
+    var q=street_bounds(projected,level)
     # A trunk near a wall can pin the runner inside its radius. Slide to the tangent.
     if q.x!=projected.x:
         var dz=sqrt(maxf(0.,radius*radius-(q.x-center.x)**2))
@@ -293,26 +301,26 @@ func outside_circle(pt:Vector2,center:Vector2,radius:float)->Vector2:
     elif q.y!=projected.y:
         var dx=sqrt(maxf(0.,radius*radius-(q.y-center.y)**2))
         q.x=center.x+(dx if delta.x>0. else -dx)
-    q=street_bounds(q)
+    q=street_bounds(q,level)
     if q.distance_squared_to(center)<radius*radius-.0001:
         # A crate in a corner can touch two limits. Pick the nearest free tangent.
         var dx=sqrt(maxf(0.,radius*radius-(q.y-center.y)**2))
         var dz=sqrt(maxf(0.,radius*radius-(q.x-center.x)**2))
         var best=INF
         for candidate in [Vector2(center.x+dx,q.y),Vector2(center.x-dx,q.y),Vector2(q.x,center.y+dz),Vector2(q.x,center.y-dz)]:
-            var boundary=street_bounds(candidate)
+            var boundary=street_bounds(candidate,level)
             var d=pt.distance_squared_to(boundary)
             if d<best and boundary.distance_squared_to(center)>=radius*radius-.0001:
                 q=boundary
                 best=d
     return q
 
-func clamp_obstacles(pt:Vector2)->Vector2:
-    var q=street_bounds(pt)
+func clamp_obstacles(pt:Vector2,level:int=0)->Vector2:
+    var q=street_bounds(pt,level)
     # Close pairs of posts need more passes than single contacts.
     for pass_idx in 10:
         var last=q
-        if absf(q.x)>4.6 and absf(q.x)<8.8:
+        if level==0 and absf(q.x)>4.6 and absf(q.x)<8.8:
             for post in POSTS:
                 if absf(q.y-post.y)<1.:
                     q=outside_circle(q,Vector2(post.x,post.y),post.z+PLAYER_RADIUS)
@@ -320,10 +328,17 @@ func clamp_obstacles(pt:Vector2)->Vector2:
             var away=q-nearest
             if away.length_squared()<.40*.40:
                 q=nearest+(away.normalized() if away!=Vector2.ZERO else Vector2.LEFT)*.4
-        for center in cases:
-            if q.distance_squared_to(center)<1.:
-                q=outside_circle(q,center,CASE_RADIUS+PLAYER_RADIUS)
-        q=street_bounds(q)
+        if cases.size()!=interiors.cases.size():
+            for center in cases:
+                if q.distance_squared_to(center)<1.:q=outside_circle(q,center,CASE_RADIUS+PLAYER_RADIUS,level)
+        elif absf(q.x)>8.:
+            var nearby=interiors.case_cells.get(interiors.key(q))
+            if nearby!=null:
+                for i:int in nearby:
+                    if interiors.case_levels[i]!=level:continue
+                    var center=cases[i]
+                    if q.distance_squared_to(center)<1.:q=outside_circle(q,center,CASE_RADIUS+PLAYER_RADIUS,level)
+        q=street_bounds(q,level)
         if last.is_equal_approx(q):break
     return q
 
@@ -390,7 +405,9 @@ func step(dt:float):
     var h=dt/pieces
     for i in pieces:
         velocity=velocity.move_toward(desired,h*(13. if rise>0. else (28. if desired!=Vector2.ZERO else 34.)))
-        var new=clamp_obstacles(at+velocity*h)
+        var candidate=at+velocity*h
+        level_id=interiors.advance(at,candidate,level_id)
+        var new=clamp_obstacles(candidate,level_id)
         if h>0.:velocity=(new-at)/h
         at=new
         var air_dt=h
@@ -401,9 +418,9 @@ func step(dt:float):
         if (upspeed!=0. or rise>0.) and air_dt>0.:
             rise+=upspeed*air_dt-8.4*air_dt*air_dt
             upspeed-=16.8*air_dt
-            var roof=interiors.overhead(at)
+            var roof=interiors.overhead(at,level_id)
             if roof<INF:
-                var room=maxf(0.,roof-ground(at)-1.96)
+                var room=maxf(0.,roof-ground(at,level_id)-1.96)
                 if rise>room:
                     rise=room
                     upspeed=minf(0.,upspeed)
@@ -471,18 +488,35 @@ func step(dt:float):
     follow(dt,false)
 
 func pose(dt:float,bank:float):
-    var floor_y=ground(at)
+    var floor_y=ground(at,level_id)
     var forward=Vector2.UP.rotated(-heading)
     var side=Vector2.RIGHT.rotated(-heading)
-    var grade_f=clampf((ground(at+forward*.375)-ground(at-forward*.375))/.75,-.26,.26)
-    var grade_s=clampf((ground(at+side*.27)-ground(at-side*.27))/.54,-.27,.27)
+    var lot=interiors.lot_for(at)
+    var local:Vector2=lot.inverse*at if lot and not lot.diner else Vector2.ZERO
+    var stair_lane=local.y>=3.82 and local.y<=5.38 and local.x<=interiors.STAIR_BASE+.42 and local.x>=interiors.STAIR_TOP-.42
+    var gradient=Vector2.ZERO
+    var grade_f=0.
+    var grade_s=0.
+    if stair_lane and (level_id==1 or local.x>=interiors.STAIR_TOP-.001):
+        # A foot sample beyond the last riser belongs to the landing, never
+        # the room three metres below. Keep the tangent in the stair plane.
+        floor_y=lot.base+lot.stair_y(local.x)
+        var pitch=(lot.stair_y(local.x+.28)-lot.stair_y(local.x-.28))/.56
+        gradient=lot.transform.basis_xform(Vector2(pitch,0.))
+        grade_f=clampf(gradient.dot(forward),-.26,.26)
+        grade_s=clampf(gradient.dot(side),-.27,.27)
+    else:
+        grade_f=clampf((ground(at+forward*.375,level_id)-ground(at-forward*.375,level_id))/.75,-.26,.26)
+        grade_s=clampf((ground(at+side*.27,level_id)-ground(at-side*.27,level_id))/.54,-.27,.27)
     actor.position=Vector3(at.x,floor_y+rise,at.y)
     actor.rotation.y=heading
     actor.animate(dt,speed,bank,grade_f,grade_s,rise,upspeed)
     contact.position=Vector3(at.x,floor_y+.011,at.y)
-    if absf(at.x)>7.:
-        var sx=(ground(at+Vector2(.16,0.))-ground(at-Vector2(.16,0.)))/.32
-        var sz=(ground(at+Vector2(0.,.16))-ground(at-Vector2(0.,.16)))/.32
+    if stair_lane:
+        contact.rotation=Vector3(-atan(gradient.y),0.,atan(gradient.x))
+    elif absf(at.x)>7.:
+        var sx=(ground(at+Vector2(.16,0.),level_id)-ground(at-Vector2(.16,0.),level_id))/.32
+        var sz=(ground(at+Vector2(0.,.16),level_id)-ground(at-Vector2(0.,.16),level_id))/.32
         contact.rotation=Vector3(-atan(sz),0.,atan(sx))
     else:
         contact.rotation=Vector3(-atan(.125*smoothstep(4.9,5.1,absf(at.y+30.))),0.,0.)
@@ -499,15 +533,22 @@ func solid_point(p:Vector3,r:float)->bool:
     var horizon=r>0. and absf(p.x)>7.64 and absf(p.z+30.)>5.2
     if interiors.blocked(p,r,horizon):return true
     # Barricade feet extend .30 m from the centre. Taller signs cap the cross street.
-    if absf(absf(p.x)-35.75)<.30+r and absf(p.z+30.)<5.68+r:
+    if absf(absf(p.x)-interiors.CROSS.end.x-.75)<.30+r and absf(p.z+30.)<5.68+r:
         var height=1.778 if absf(p.z+30.)<.66+r else 1.24
         if p.y< -3.125+height+r:return true
-    if p.x>=-5.-r and p.x<7.50+r and (absf(p.z-10.75)<.30+r or absf(p.z+55.75)<.30+r):
-        var base=Vector2(6.25 if absf(p.x)>5. else 0.,10.75 if p.z>0. else -55.75)
+    if absf(p.x)<7.50+r and (absf(p.z-interiors.MAIN.end.y-.75)<.30+r or absf(p.z-interiors.MAIN.position.y+.75)<.30+r):
+        var base=Vector2(6.25 if absf(p.x)>5. else 0.,interiors.MAIN.end.y+.75 if p.z>0. else interiors.MAIN.position.y-.75)
         if p.y<ground(base)+1.24+r:return true
     var radius=CASE_RADIUS+r
-    for center in cases:
-        if v.distance_squared_to(center)<radius*radius and p.y<ground(center)+1.15+r:return true
+    if cases.size()!=interiors.cases.size():
+        for center in cases:
+            if v.distance_squared_to(center)<radius*radius and p.y<ground(center)+1.15+r:return true
+    elif absf(v.x)>8.:
+        var nearby=interiors.case_cells.get(interiors.key(v))
+        if nearby!=null:
+            for i:int in nearby:
+                var c=interiors.cases[i]
+                if p.y>c.y-r and p.y<c.y+1.15+r and v.distance_squared_to(Vector2(c.x,c.z))<radius*radius:return true
     if absf(p.x)<4.6 or absf(p.x)>8.8:return false
     if TRUCK.grow(r).has_point(v) and p.y<ground(v)+2.17:return true
     for post in POSTS:
@@ -516,36 +557,63 @@ func solid_point(p:Vector3,r:float)->bool:
         if v.distance_squared_to(center)<(post.z+r)**2 and p.y<ground(center)+post.w+r:return true
     return false
 
+func _clear_fraction(pivot:Vector3,delta:Vector3,samples:int)->float:
+    var stride=1./samples
+    for i in range(1,samples+1):
+        if not blocked(pivot+delta*(i*stride)):continue
+        var lo=(i-1)*stride
+        var hi=i*stride
+        for j in 4:
+            var middle=(lo+hi)*.5
+            if blocked(pivot+delta*middle):hi=middle
+            else:lo=middle
+        return lo
+    return 1.
+
 func follow(dt:float,snap:bool):
     var fade=1. if snap else 1.-exp(-dt*9.3)
     var fast=smoothstep(.35,6.45,speed)
+    var lot=interiors.lot_for(at)
+    var local:Vector2=lot.inverse*at if lot and not lot.diner else Vector2.ZERO
+    var inside=local.x<=-5.31 and local.y>=-.69
+    var on_stair=inside and lot.stairs(local)
+    var slope=0.
+    if on_stair:
+        slope=lot.inverse.basis_xform(Vector2.UP.rotated(-camera_yaw())).x
+        slope*=smoothstep(0.,.77,minf(local.x-interiors.STAIR_TOP,interiors.STAIR_BASE-local.x))
+    stair_pitch=lerpf(stair_pitch,-slope*.36,1. if snap else 1.-exp(-dt*9.))
     var desired_len=1.73 if focus else zoom+fast*.41
     var target_y=actor.position.y+1.285+(.125 if focus else 0.)-rise*.29
     # Track the overall slope and jump without coupling camera pitch to footfall.
     follow_height=lerpf(follow_height,target_y,1. if snap else 1.-exp(-dt*21.))
     var pivot=Vector3(at.x,follow_height,at.y)
     if eye_id==-1:glance=glance.lerp(Vector2.ZERO,1. if snap else 1.-exp(-dt*13.))
-    var camera_pitch=clampf(elevation+glance.y,-1.03,.47)
+    var camera_pitch=clampf(elevation+glance.y+stair_pitch,-1.03,.47)
     var arm=Basis(Vector3.UP,camera_yaw())*Basis(Vector3.RIGHT,camera_pitch)
     var offset=(1. if right else -1.)*(.515 if focus else clampf(zoom*.256,.35,.72))
+    if on_stair:offset*=.48
     shoulder=lerpf(shoulder,offset,fade)
     var full=arm.z*desired_len+arm.x*shoulder
-    var limit=desired_len
-    for i in range(1,22):
-        var point=pivot+full*(i/21.)
-        if blocked(point):
-            var lo=(i-1)/21.
-            var hi=i/21.
-            for j in 4:
-                var middle=(lo+hi)*.5
-                if blocked(pivot+full*middle):hi=middle
-                else:lo=middle
-            limit=desired_len*lo
-            break
+    var limit=desired_len*_clear_fraction(pivot,full,21)
     if snap or limit<arm_len:arm_len=limit
-    else:arm_len=lerpf(arm_len,limit,fade)
+    else:
+        var follow_len=lerpf(arm_len,limit,fade)
+        arm_len=minf(follow_len,arm_len+dt*3.35) if inside else follow_len
     var desired=pivot+full*(arm_len/desired_len)
-    desired.y=maxf(desired.y,ground(Vector2(desired.x,desired.z))+.22)
+    # In a tight room the short boom otherwise fills the frame with the
+    # backpack. Rise above it and use the free space on the selected side.
+    var pressure=1.-smoothstep(.58,1.98,arm_len) if inside else 0.
+    wall_blend=lerpf(wall_blend,pressure,1. if snap else 1.-exp(-dt*(17. if pressure>wall_blend else 8.)))
+    if wall_blend>.001:
+        var height=actor.position.y+2.244-.32*maxf(0.,camera_pitch)
+        var lift=maxf(0.,height-desired.y)*wall_blend
+        var up=Vector3.UP*lift
+        desired+=up*_clear_fraction(desired,up,8)
+        var shift=arm.x*wall_blend*(.136 if right else -.136)
+        desired+=shift*_clear_fraction(desired,shift,3)
+        desired=pivot+(desired-pivot)*_clear_fraction(pivot,desired-pivot,14)
+        camera_pitch=maxf(-1.11,camera_pitch-.147*wall_blend)
+    if not lot:desired.y=maxf(desired.y,ground(Vector2(desired.x,desired.z))+.22)
     cam.position=desired
     cam.rotation=Vector3(camera_pitch,camera_yaw(),0.)
-    cam.fov=lerpf(cam.fov,(35. if actor.aim_goal>0. else 45.) if focus else 51.5+fast*4.45,fade)
+    cam.fov=lerpf(cam.fov,(35. if actor.aim_goal>0. else 45.) if focus else 51.5+fast*4.45+wall_blend*15.,fade)

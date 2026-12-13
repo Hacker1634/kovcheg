@@ -9,6 +9,27 @@ selection, reset, save or cancel. Tap a slot to select the item. On a keyboard,
 Esc opens the pause menu. Graphics preferences and the touch layout are saved
 on the device. Returning to the games shelf releases the iframe.
 
+## Bayview district
+
+The main and cross streets each span 104 metres. All 19 houses have a second
+floor and a garage. There are 24 ground-floor cases, 19 upstairs, 19 in garages
+and two at the diner. Upstairs cases use separate pickup, movement and route
+layers. All runners change floors at the open end of the landing. The mini-map
+switches to upper loot when the runner arrives upstairs. High graphics is
+the default until the player chooses a different setting.
+
+To regenerate the streets and houses in the production workspace, run Blender
+from the repository root with the following commands. Import the models in
+Godot before rebuilding the shared shadow geometry.
+
+```sh
+blender -b --factory-startup -P pacific/source/road.py
+blender -b --factory-startup -P pacific/source/houses.py -- --interiors
+godot --headless --path pacific/game --import
+godot --headless --path pacific/game --script ../source/shadow_meshes.gd
+godot --headless --path pacific/game -- --runner-check --web-test --mobile-test
+```
+
 ## Building another web edition
 
 The editable scene, scripts and shaders live in `pacific/game`. The unbundled

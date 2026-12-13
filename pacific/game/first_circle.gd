@@ -2,7 +2,8 @@ extends Node3D
 ## Training round. Positions are (x, z) in metres, shared with the street controller.
 enum State { ROAM, APPROACH, FINAL, WON, LOST }
 const CROSS=Vector2(0.,-30.)
-const FIELD=Vector2(0.,-22.5)
+const FIELD=Vector2(0.,-18.)
+const OPEN_RADIUS=59.
 const END_RADIUS=3.45
 const HOLD=3.
 const REACH=2.12
@@ -12,6 +13,7 @@ const LAST=60.
 var hero
 var street
 const Item=preload("res://loot.gd")
+const BONUS=preload("res://art/bonus.glb")
 var cases=[]
 var drops=[]
 var bots=preload("res://rivals.gd").new()
@@ -28,9 +30,11 @@ var shield=0.
 var health=100.
 var kits=0
 var count=0
+var opened_revision=0
+var active_drops=[]
 var progress=0.
 var center=FIELD
-var radius=42.
+var radius=OPEN_RADIUS
 var target=CROSS
 var target_radius=21.5
 var branch=-1.
@@ -66,9 +70,9 @@ func setup(world):
     for side in [-1.,1.]:
         for offset in [-4.44,-1.96,0.,1.96,4.44]:
             var key="worksign" if offset==0. else "barricade"
-            put(key,side*35.75,-30.+offset,-90.*side)
-        var z=10.75 if side>0. else -55.75
-        for offset in [-3.75,-1.25,1.25,3.75,6.25]:
+            put(key,side*(hero.interiors.CROSS.end.x+.75),-30.+offset,-90.*side)
+        var z=hero.interiors.MAIN.end.y+.75 if side>0. else hero.interiors.MAIN.position.y-.75
+        for offset in [-6.25,-3.75,-1.25,1.25,3.75,6.25]:
             put("barricade",offset,z,180. if side>0. else 0.)
     wall=ribbon(false)
     ring=ribbon(true)
@@ -145,11 +149,13 @@ func reset():
         bonus.model.queue_free()
     bonuses.clear()
     state=State.ROAM
+    opened_revision+=1
+    active_drops.clear()
     elapsed=0.
     progress=0.
     hint_time=0.
     flash=0.
-    radius=42.
+    radius=OPEN_RADIUS
     target_radius=21.5
     center=FIELD
     target=CROSS
@@ -169,6 +175,7 @@ func reset():
     sync()
 
 var exit_point=Vector3.INF
+var stairs_hint=""
 
 func sync():
     visible=hero.follow_on and not hero.trial
@@ -186,8 +193,9 @@ func sync():
     var best=INF
     var entrance_distance=INF
     var door_target=Vector3.INF
+    var ground_y=hero.ground(hero.at,hero.level_id) if exit_point.is_finite() else 0.
     for i in cases.size():
-        if cases[i].age>=0.:continue
+        if cases[i].age>=0. or hero.interiors.case_levels[i]!=hero.level_id:continue
         if exit_point!=cases[i].entry:
             if guide and nearest<0 and (exit_point==Vector3.INF or supply_door==Vector2.INF):
                 # Guide to an entrance from the street, or out of a cleared
@@ -200,6 +208,7 @@ func sync():
                     door_target=door
                     supply_door=p
             continue
+        if absf(cases[i].mesh.position.y-ground_y)>.84:continue
         var distance=hero.at.distance_squared_to(hero.cases[i])
         if distance>=best:continue
         best=distance
@@ -213,7 +222,7 @@ func sync():
             supply_door+=hero.interiors.inwards[idx]*2.1
     nearby=null
     best=INF
-    for item in drops:
+    for item in active_drops:
         if item.can_take(hero) and (not item.shield or shield<100.):
             var distance=hero.at.distance_squared_to(item.place)
             if item.core>=0:
@@ -222,6 +231,20 @@ func sync():
             if distance<best:
                 best=distance
                 nearby=item
+    stairs_hint=""
+    var home=hero.interiors.lot_for(hero.at)
+    if home and not home.diner and exit_point==hero.interiors.entries[home.first]:
+        var local=home.inverse*hero.at
+        var waiting=cases[home.upper_case].age<0.
+        if hero.level_id==1:
+            stairs_hint="Ящик на втором этаже" if waiting else "Спуститесь по лестнице"
+            if not waiting:
+                var landing=Vector2(-11.89,2.38) if local.x> -11.54 else Vector2(-11.89,4.57)
+                if local.y>4.18 and local.x< -11.20:landing=Vector2(-10.34,4.57)
+                supply_door=home.transform*landing
+        elif waiting and (nearest<0 or home.stairs(local)):
+            stairs_hint="Поднимитесь на второй этаж"
+            supply_door=home.transform*(Vector2(-11.85,4.57) if local.y>4.1 else Vector2(-6.48,4.57))
     if nearby!=null:supply_door=Vector2.INF
     hud.queue_redraw()
 
@@ -232,7 +255,7 @@ func done():
     return state==State.WON or state==State.LOST
 
 func close_enough():
-    return nearest>=0 and hero.at.distance_to(hero.cases[nearest])<=REACH and hero.rise<.12
+    return nearest>=0 and hero.interiors.case_levels[nearest]==hero.level_id and hero.at.distance_to(hero.cases[nearest])<=REACH and hero.rise<.12 and absf(hero.ground(hero.at,hero.level_id)-cases[nearest].mesh.position.y)<.64
 
 func note(message):
     hint=message
@@ -288,15 +311,16 @@ func interact():
 
 func open_at(id,opener):
     var c=cases[id]
-    if c.age>=0.:return
+    if c.age>=0. or hero.interiors.case_levels[id]!=opener.level_id:return
     c.age=0.
+    opened_revision+=1
     lamp.global_position=c.mesh.to_global(Vector3(0.,.79,.07))
     lamp.show()
     lamp.light_energy=0.
     if c.items.size()==2:
         var slot=id%2
         for ammo in [false,true]:
-            var obj=load("res://art/bonus.glb").instantiate() if ammo else arena.make_core(slot)
+            var obj=BONUS.instantiate() if ammo else arena.make_core(slot)
             c.mesh.add_child(obj)
             obj.position=Vector3(0.,.48,0.)
             obj.hide()
@@ -304,16 +328,20 @@ func open_at(id,opener):
             c.items.append(prize)
             drops.append(prize)
     var used=[]
-    for item in c.items:item.launch(opener,hero.cases[id],used)
+    for item in c.items:
+        item.launch(opener,hero.cases[id],used)
+        active_drops.append(item)
 
-func leave_bonus(where,slot):
-    var model=load("res://art/bonus.glb").instantiate()
+func leave_bonus(where,slot,level_id=0):
+    var model=BONUS.instantiate()
     add_child(model)
-    model.position=Vector3(where.x,hero.ground(where)+.54,where.y)
+    model.position=Vector3(where.x,hero.ground(where,level_id)+.54,where.y)
     var bonus=Item.new(self,model,false,slot,true)
     drops.append(bonus)
     bonuses.append(bonus)
+    active_drops.append(bonus)
     bonus.phase=Item.Phase.FALLING
+    bonus.level_id=level_id
     bonus.place=where
     bonus.floor_pos=model.position-Vector3.UP*.54
     bonus.mark.position=bonus.floor_pos+Vector3.UP*.024
@@ -359,7 +387,10 @@ func show_loot(dt):
         c.lid.rotation.x=deg_to_rad(-106.*open-3.8*sin(PI*smoothstep(.39,.58,t)))
         lamp.light_energy=2.35*open*(1.-smoothstep(.59,1.06,t))
         if t>=1.06:lamp.hide()
-    for item in drops:item.step(dt,hero)
+    for i in range(active_drops.size()-1,-1,-1):
+        var item=active_drops[i]
+        item.step(dt,hero)
+        if item.phase==Item.Phase.TAKEN and not item.model.visible:active_drops.remove_at(i)
 
 func end_round(win):
     state=State.WON if win else State.LOST
@@ -393,7 +424,7 @@ func step(dt):
     if state==State.APPROACH:
         var u=clampf((elapsed-GRACE)/(FIRST-GRACE),0.,1.)
         center=FIELD.lerp(CROSS,u)
-        radius=lerpf(42.,21.5,u)
+        radius=lerpf(OPEN_RADIUS,21.5,u)
         if u>=1.:
             state=State.FINAL
             target=CROSS+Vector2(branch*17.5,0.)
@@ -427,6 +458,7 @@ func step(dt):
 
 # Route the player through the junction instead of pointing through a building.
 func waypoint():
+    if hero.level_id==1 and supply_door.is_finite():return supply_door
     if state==State.ROAM:
         if nearest>=0:return hero.cases[nearest]
         if supply_door!=Vector2.INF:return supply_door

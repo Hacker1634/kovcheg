@@ -4,11 +4,11 @@ Pacific Bayview is a single-player third-person game made in Godot 4.8. Players 
 
 ## Bayview neighbourhood
 
-The eleven accessible homes and their garages use three original residential variants generated with `source/houses.py -- --interiors`. Their furnished ground floors use `source/houses_rooms.py`. The diner and its seating area were made with `source/diner.py`. The sloped streets and waterfront backdrop use `source/road.py`, `source/shore.py` and `source/terraces.py`. The leaf and relief maps for the front gardens were generated with `source/hedgerow.py`. The interior navigation, camera collision checks and entrance markers were developed for Pacific.
+The nineteen accessible homes and their garages use three original residential variants generated with `source/houses.py -- --interiors`. Their furnished ground floors and upstairs rooms use `source/houses_rooms.py` and `source/houses_upper.py`. The stairs, upper landings and gameplay routes connect both floors. The diner and its seating area were made with `source/diner.py`. The sloped streets and waterfront backdrop use `source/road.py`, `source/shore.py` and `source/terraces.py`. The leaf and relief maps for the front gardens were generated with `source/hedgerow.py`. The interior navigation, camera collision checks and entrance markers were developed for Pacific.
 
 ## Match and practice modes
 
-The 29 indoor supply cases use the original case model, medkit and shield from `source/cache.py`. The separate supply pouch was created with `source/bonus.py`. Street closure signs and barriers use `source/roadworks.py`. The control graphics, radar and zone shaders are original. Pacific's match logic controls the shrinking play area, shared supplies, scoring and five rivals. The routes through the neighbourhood, breakable residential windows, glass fragments and window traversal were developed for this project.
+The 64 indoor supply cases use the original case model, medkit and shield from `source/cache.py`. The separate supply pouch was created with `source/bonus.py`. Street closure signs and barriers use `source/roadworks.py`. The control graphics, radar and zone shaders are original. Pacific's match logic controls the shrinking play area, shared supplies, scoring and five rivals. The routes through the neighbourhood, breakable residential windows, glass fragments and window traversal were developed for this project.
 
 ## Equipment and sound
 

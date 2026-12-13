@@ -4,8 +4,13 @@ extends RefCounted
 const STEP := 0.25
 const PAD := 0.055
 const EPS := 0.00005
-const MAIN := Rect2(-7.01, -55., 14.04, 65.)
-const CROSS := Rect2(-35., -34.6, 70., 9.2)
+const District=preload("res://interiors.gd")
+const MAIN=District.MAIN
+const CROSS=District.CROSS
+# Centreline of the stair, landing and upstairs aisle in the lot's own axes.
+# Upstairs destinations share this short path even in mirrored houses.
+const AISLE=[Vector2(-6.46,4.57),Vector2(-11.22,4.57),Vector2(-11.91,4.57),
+    Vector2(-11.91,2.36),Vector2(-7.56,2.36),Vector2(-7.52,1.66)]
 var grid := AStarGrid2D.new()
 var floors: Array[Rect2] = []
 var zones := {}
@@ -45,7 +50,9 @@ func setup(hero):
     _cursor=0
     floors.assign([MAIN,CROSS])
     circles.clear()
-    pickups = PackedVector2Array(hero.cases)
+    pickups.clear()
+    for i in hero.cases.size():
+        if hero.interiors.case_levels[i]==0:pickups.append(hero.cases[i])
     var seen := {}
     for group in hero.interiors.cells.values():
         for lot in group:
@@ -170,7 +177,7 @@ func _approach(start:Vector2,goal:Vector2) -> Vector2:
             var p:=c+dir.rotated(turn)*1.20
             if _hero.interiors.entry_for(p)==entry and clear_segment(p,p):return p
     if clear_segment(goal,goal):return goal
-    return _hero.clamp_obstacles(goal)
+    return _hero.clamp_obstacles(goal,0)
 
 func _remember(key: Vector4, points: PackedVector2Array):
     if _routes.has(key):return
@@ -182,7 +189,7 @@ func _remember(key: Vector4, points: PackedVector2Array):
         _cursor=(_cursor+1)%CACHE_SIZE
     _routes[key]=points.duplicate()
 
-func path(start:Vector2,goal:Vector2) -> PackedVector2Array:
+func _ground_path(start:Vector2,goal:Vector2) -> PackedVector2Array:
     var key:=Vector4(start.x,start.y,goal.x,goal.y)
     if _routes.has(key):return _routes[key].duplicate()
     var result:=PackedVector2Array()
@@ -218,4 +225,89 @@ func path(start:Vector2,goal:Vector2) -> PackedVector2Array:
         back.reverse()
         back.append(start)
         _remember(Vector4(end_point.x,end_point.y,start.x,start.y),back)
+    return result
+
+func _stair_lot(point:Vector2,level:int):
+    var lot=_hero.interiors.lot_for(point)
+    if not lot or lot.diner:return null
+    if level==1:return lot
+    var p:Vector2=lot.inverse*point
+    return lot if p.x< -6.80 and p.y>=4.19 and p.y<=4.96 else null
+
+func _upper_clear(lot,a:Vector2,b:Vector2)->bool:
+    # Test the short connector from a free point to the upstairs aisle.
+    # The upper case occupies only this floor and never masks a downstairs tile.
+    var c:Vector2=lot.inverse*_hero.cases[lot.upper_case]
+    var nearest=Geometry2D.get_closest_point_to_segment(c,a,b) if a!=b else a
+    if nearest.distance_to(c)<_hero.PLAYER_RADIUS+_hero.CASE_RADIUS-.001:return false
+    var n=maxi(1,ceili(a.distance_to(b)/.09))
+    for i in n+1:
+        var point=a.lerp(b,float(i)/n)
+        var valid=false
+        for box:Rect2 in lot.upper_paths:
+            if box.grow(.0001).has_point(point):
+                valid=true
+                break
+        if not valid:return false
+    return true
+
+func clear_step(a:Vector2,b:Vector2,level:int)->bool:
+    if level==0:return clear_segment(a,b)
+    var lot=_hero.interiors.lot_for(a)
+    return lot!=null and _upper_clear(lot,lot.inverse*a,lot.inverse*b)
+
+func _climb(lot,point:Vector2,level:int)->PackedVector2Array:
+    var result=PackedVector2Array([lot.transform*AISLE[0]])
+    if level==0:
+        result.append(point)
+        return result
+    var local:Vector2=lot.inverse*point
+    if point.distance_squared_to(_hero.cases[lot.upper_case])<.0001:
+        local=AISLE.back()
+    # Join at the nearest reachable segment. Interruption on the landing
+    # must not send a runner back around the upstairs furniture.
+    var seg=1
+    var join:Vector2=AISLE[1]
+    var best=INF
+    for i in range(1,AISLE.size()-1):
+        var q=Geometry2D.get_closest_point_to_segment(local,AISLE[i],AISLE[i+1])
+        var d=local.distance_squared_to(q)
+        if d<best and _upper_clear(lot,local,q):
+            seg=i
+            join=q
+            best=d
+    for i in range(1,seg+1):result.append(lot.transform*AISLE[i])
+    if not join.is_equal_approx(AISLE[seg]):result.append(lot.transform*join)
+    if best<INF and not join.is_equal_approx(local):result.append(lot.transform*local)
+    return result
+
+func path(start:Vector2,goal:Vector2,from_level:int=0,to_level:int=0)->PackedVector2Array:
+    var src=_stair_lot(start,from_level)
+    var dst=_stair_lot(goal,to_level)
+    if not src and not dst:return _ground_path(start,goal)
+    var down=_climb(src,start,from_level) if src else PackedVector2Array([start])
+    var up=_climb(dst,goal,to_level) if dst else PackedVector2Array([goal])
+    var result=PackedVector2Array()
+    if src and src==dst:
+        if from_level==to_level and (from_level==0 or clear_step(start,goal,1)):
+            result.append(goal)
+            return result
+        if from_level==0:return up.slice(1)
+        if to_level==0:
+            for i in range(down.size()-2,0,-1):result.append(down[i])
+            result.append(goal)
+            return result
+        # Trim the common approach, retaining the shared corner.
+        var shared=0
+        while shared+1<mini(down.size(),up.size()) and down[shared+1].is_equal_approx(up[shared+1]):
+            shared+=1
+        for i in range(down.size()-2,shared-1,-1):result.append(down[i])
+        for i in range(shared+1,up.size()):result.append(up[i])
+        return result
+    for i in range(down.size()-2,-1,-1):result.append(down[i])
+    var street=_ground_path(down[0],up[0])
+    if dst and street.is_empty() and down[0].distance_squared_to(up[0])>.035:
+        return result
+    result.append_array(street)
+    for i in range(1,up.size()):result.append(up[i])
     return result

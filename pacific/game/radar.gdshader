@@ -16,11 +16,11 @@ float edge(float d, float half_width){
     return 1.-smoothstep(half_width,half_width+.32,abs(d));
 }
 void fragment(){
-    vec2 v=(UV-.5)*82.;
-    float frame=box(v,vec2(36.8))-3.7;
-    vec2 p=v+vec2(0.,-22.5);
-    float main=box(p-vec2(0.,-22.5),vec2(7.05,32.5));
-    float cross_st=box(p-vec2(0.,-30.), vec2(35.,4.7));
+    vec2 v=(UV-.5)*118.;
+    float frame=box(v,vec2(52.9))-5.4;
+    vec2 p=v+vec2(0.,-18.);
+    float main=box(p-vec2(0.,-18.),vec2(7.05,52.));
+    float cross_st=box(p-vec2(0.,-30.), vec2(52.,4.7));
     float road=min(main,cross_st);
     float curb=step(-1.6,main)*(1.-step(0.,main))*step(.05,cross_st);
     vec3 col=vec3(.052,.109,.147);
@@ -44,7 +44,7 @@ void fragment(){
     float x=abs(dot(offset,vec2(-look.y,look.x)));
     float y=dot(offset,look);
     if(x<y*.6)col=mix(col,vec3(.97,.98,1.),.29*(1.-smoothstep(.0,13.,length(offset))));
-    float arrow=max(x+.46*y-1.82,-1.23-x*.44-y);
+    float arrow=max(x+.46*y-2.5,-1.74-x*.44-y);
     col=mix(col,vec3(.02,.05,.09),1.-smoothstep(.45,.86,arrow));
     col=mix(col,vec3(1.),1.-smoothstep(-.15,.22,arrow));
     col=mix(col,danger?vec3(1.,.42,.25):vec3(.65,.773,.83),edge(frame+.46,.12)*.77);
