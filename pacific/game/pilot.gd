@@ -621,6 +621,11 @@ func follow(dt:float,snap:bool):
     var camera_pitch=clampf(elevation+glance.y+stair_pitch,-1.03,.47)
     var arm=Basis(Vector3.UP,camera_yaw())*Basis(Vector3.RIGHT,camera_pitch)
     var offset=(1. if right else -1.)*(.515 if focus else clampf(zoom*.256,.35,.72))
+    var narrow=0.
+    if street.web and not street.mobile:
+        var pixels=get_window().size
+        narrow=1.-smoothstep(.44,1.03,float(pixels.x)/maxi(1,pixels.y))
+        offset*=1.-narrow*(.36 if focus else .58)
     if on_stair:offset*=.48
     shoulder=lerpf(shoulder,offset,fade)
     var full=arm.z*desired_len+arm.x*shoulder
@@ -648,4 +653,5 @@ func follow(dt:float,snap:bool):
         if nearby_floor<actor.position.y+2.:desired.y=maxf(desired.y,nearby_floor+.22)
     cam.position=desired
     cam.rotation=Vector3(camera_pitch,camera_yaw(),0.)
-    cam.fov=lerpf(cam.fov,(35. if actor.aim_goal>0. else 45.) if focus else 51.5+fast*4.45+wall_blend*15.,fade)
+    var lens=(35. if actor.aim_goal>0. else 45.) if focus else 51.5+fast*4.45+wall_blend*15.
+    cam.fov=lerpf(cam.fov,lens+narrow*(13. if focus else 17.),fade)

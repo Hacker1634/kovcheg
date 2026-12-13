@@ -451,6 +451,13 @@ func view(i):
 func fit_detail():
     # Keep the HUD at device resolution. Only the 3D framebuffer scales.
     var pixels=get_window().size
+    if web and not mobile and pixels.y>0:
+        # A narrow desktop sidebar stays upright. Scale only the canvas
+        # controls, keeping the 3D framebuffer at its actual pixel size.
+        var ratio=float(pixels.x)/pixels.y
+        var ui_scale=lerpf(1.55,1.,smoothstep(.65,1.18,ratio))
+        if not is_equal_approx(get_window().content_scale_factor,ui_scale):
+            get_window().content_scale_factor=ui_scale
     var budget=540000. if mobile else 1100000.
     if not web:budget=1458000.
     if high_quality:budget=2350000. if mobile else 3456000.

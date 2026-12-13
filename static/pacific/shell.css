@@ -2,7 +2,7 @@
 :root { color-scheme: dark; font: 600 16px/1.3 "Segoe UI", Arial, sans-serif; color: #f7fbff; background: #071928 }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; user-select: none; touch-action: none }
 canvas, main { position: absolute; inset: 0; width: 100%; height: 100%; outline: 0 }
-main { background: linear-gradient(90deg, #041521f5, #031625ad 41%, #03162508 72%), linear-gradient(0deg,#02121aa8,transparent 35%), url(../releases/winter-2026-r117/media/arcade/pacific.webp) center 38% / cover; }
+main { background: linear-gradient(90deg, #041521f5, #031625ad 41%, #03162508 72%), linear-gradient(0deg,#02121aa8,transparent 35%), url(../releases/winter-2026-r118/media/arcade/pacific.webp) center 38% / cover; }
 #copy { position: absolute; width: min(45vw,580px); top: 51%; left: 7vw; transform: translateY(-45%); }
 .location { text-transform: uppercase; letter-spacing: .12em; font-size: clamp(11px,1.58vw,19px); color: #87f4d5 }
 h1, .mode { transform: skew(-9deg); font-family: "Arial Black","Segoe UI",Arial,sans-serif; font-weight: 1000; line-height: .96 }
