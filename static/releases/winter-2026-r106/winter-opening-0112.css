@@ -1,0 +1,77 @@
+html.winter-gate body,
+html.winter-gate .view {
+  background: #0a162b;
+}
+
+.winter-gate #entry-screen { display: none; }
+
+.winter-gate .view .economy-cover {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  height: var(--kov-height, 100dvh);
+  overflow: auto;
+  padding:
+    max(20px, var(--kov-safe-top, env(safe-area-inset-top)))
+    max(20px, var(--kov-safe-right, env(safe-area-inset-right)))
+    max(20px, var(--kov-safe-bottom, env(safe-area-inset-bottom)))
+    max(20px, var(--kov-safe-left, env(safe-area-inset-left)));
+  background: radial-gradient(ellipse at 50% 42%, #142948 0%, #0a162b 69%);
+  color: #f3f7ff;
+  text-align: center;
+}
+
+.economy-cover-content {
+  display: grid;
+  justify-items: center;
+  gap: clamp(18px, 3.8vmin, 32px);
+  width: min(100%, 620px);
+  padding-block: 4px;
+}
+
+.economy-cover .economy-cover-art {
+  display: block;
+  width: min(100%, clamp(170px, 46vmin, 350px));
+  height: auto;
+  object-fit: contain;
+}
+
+.economy-cover-copy h1 {
+  margin: 0;
+  color: inherit;
+  font: 760 clamp(25px, 5vmin, 46px)/1.08 system-ui, sans-serif;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+
+.economy-cover-copy p {
+  margin: 12px 0 0;
+  color: #adbad2;
+  font: 500 clamp(16px, 2.8vmin, 22px)/1.35 system-ui, sans-serif;
+}
+
+.winter-gate .winter-cover .winter-cover-owner {
+  position: static;
+  justify-self: center;
+  align-self: end;
+  min-height: 44px;
+  margin-top: 16px;
+  padding: 0 18px;
+  border: 1px solid #c9e6ff55;
+  border-radius: 12px;
+  color: #eff8ff;
+  background: #10233d;
+  font: 650 13px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .economy-cover-content {
+    grid-template-columns: minmax(0, .8fr) minmax(0, 1fr);
+    align-items: center;
+    width: min(100%, 630px);
+  }
+  .economy-cover .economy-cover-art { width: min(100%, 57svh); }
+}
