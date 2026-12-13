@@ -25,7 +25,7 @@ func prime_scene(street):
     var camera=street.cam
     var start=camera.transform
     street.set_process(false)
-    bots.prepare_units()
+    bots.prepare_units(true)
     bots.show()
     for i in bots.units.size():
         var unit=bots.units[i]

@@ -63,8 +63,16 @@ The two large engine files load only after the user opens the game.
 The single-threaded build uses WebGL 2. Serve `.wasm` as `application/wasm`.
 Revalidate the files under `/static/pacific/` together. Keep the shell's
 preload list free of the engine and pack. The scene uses directional and omni
-lights. Revisit `pacificLights` in `play.js` before adding other light types or
-upgrading Godot. Credits and license notices ship in `static/pacific/credits.txt`.
+lights. Revisit `pacificLights` in `play.js` before adding other light types,
+using a custom shader with MultiMesh, or upgrading Godot. Glass and shards
+use instanced StandardMaterial3D. Credits ship in `static/pacific/credits.txt`.
+
+The web exporter builds and verifies the suit buffers in the staging project.
+For the usual third-person view the renderer can skip vertices exclusive to
+a closer view. The camera restores the original full-density buffer before
+that level is needed. The installer generates `bayview.wasm.gz` and patches
+the loader to stream that copy where supported. Keep the uncompressed WASM
+next to it for older WebViews and for hosts that cannot serve gzip files.
 
 For a new shell release, copy the previous release, update the arcade module,
 cover and entry point, then regenerate its manifest using

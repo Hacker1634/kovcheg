@@ -135,7 +135,7 @@ func setup(world:Node3D,camera:Camera3D):
     street=world
     cam=camera
     visible=false
-    if not ResourceLoader.exists("res://art/player.glb"):return
+    if not Actor.Suit.available():return
     actor=Actor.new()
     add_child(actor)
     if not actor.rig:
@@ -655,3 +655,4 @@ func follow(dt:float,snap:bool):
     cam.rotation=Vector3(camera_pitch,camera_yaw(),0.)
     var lens=(35. if actor.aim_goal>0. else 45.) if focus else 51.5+fast*4.45+wall_blend*15.
     cam.fov=lerpf(cam.fov,lens+narrow*(13. if focus else 17.),fade)
+    if street.web:actor.suit_mesh.follow(cam,actor.position)

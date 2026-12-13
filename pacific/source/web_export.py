@@ -58,7 +58,7 @@ dedicated_server=false
 custom_features=""
 export_filter="all_resources"
 include_filter="CREDITS.md"
-exclude_filter="art/district*,art/coast_runner*"
+exclude_filter="art/district*,art/coast_runner*,art/player.glb"
 export_path="../out/bayview.html"
 encryption_include_filters=""
 encryption_exclude_filters=""
@@ -102,6 +102,7 @@ def main():
     if args.prepare:return
     opts=[args.godot,'--headless','--path',str(dest)]
     subprocess.run(opts+['--import'],check=True)
+    subprocess.run(opts+['--script',str(ROOT/'source/web_suit.gd')],check=True)
     subprocess.run(opts+['--export-release','Web',str(stage/'out/bayview.html')],check=True)
     subprocess.run(opts+['--script',str(ROOT/'source/web_notices.gd'),'--',str(stage/'out/notices.txt')],check=True)
     print('Exported to',stage/'out')

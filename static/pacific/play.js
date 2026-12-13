@@ -25,11 +25,61 @@
                   code = code.replace('#define BASE_PASS\n',
                       '#define BASE_PASS\n#define DISABLE_LIGHT_AREA\n#define DISABLE_LIGHT_SPOT\n');
               }
+              // All instances in this level are StandardMaterial3D glass or
+              // fragments. Custom materials are used only on individual meshes.
+              // Let ANGLE reuse their already linked non-instanced variants.
+              if (typeof code === 'string' && code.includes('#define MAX_FORWARD_LIGHTS ')
+                  && code.includes('#define USE_INSTANCING\n') && code.includes('#define BASE_PASS\n')
+                  && !code.includes('#define USE_ADDITIVE_LIGHTING\n')
+                  && !code.includes('m_albedo_texture_size') && !code.includes('m_albedo_tex')
+                  && code.includes('#define FRAGMENT_CODE_USED\n')) {
+                  code = code.replace('#define USE_INSTANCING\n', '');
+              }
+              // The far cascade is blended throughout the first split.
+              // Only skip texture reads whose result is never used.
+              if (typeof code === 'string' && code.includes('#define LIGHT_USE_PSSM2\n')
+                  && code.includes('textureProjLod(shadow,') && code.includes('float depth_z = -vertex.z;')) {
+                  code = code.replace('float shadow1 = sample_shadow(directional_shadow_atlas,',
+                      'float shadow1 = depth_z >= light_split_offsets.x ? 1.0 : sample_shadow(directional_shadow_atlas,')
+                      .replace('float shadow2 = sample_shadow(directional_shadow_atlas,',
+                      'float shadow2 = depth_z >= light_split_offsets.y ? 1.0 : sample_shadow(directional_shadow_atlas,');
+              }
               return shaderSource.call(this, shader, code);
           };
           return gl;
       };
   }
+  // Only the engine is precompressed. Textures and geometry in the PCK
+  // are already compressed. Fall back to the original file on older WebViews.
+  window.bayviewFetch = async function(file, version) {
+    if (file !== "bayview.wasm" || typeof DecompressionStream !== "function") return fetch(file);
+    try {
+      const gzip = new DecompressionStream("gzip");
+      const response = await fetch(file + ".gz?v=" + version);
+      if (response.ok && response.body) {
+        // Some hosts attach Content-Encoding for .gz and the browser has
+        // already inflated the stream. Inspect only the first chunk.
+        const stream = response.body.getReader();
+        const head = await stream.read();
+        if (head.value?.length >= 2 && (head.value[0] === 31 && head.value[1] === 139 ||
+                                        head.value[0] === 0 && head.value[1] === 97)) {
+          const raw = new ReadableStream({
+            start(controller) { controller.enqueue(head.value); },
+            async pull(controller) {
+              const next = await stream.read();
+              if (next.done) controller.close();
+              else controller.enqueue(next.value);
+            },
+            cancel(reason) { return stream.cancel(reason); }
+          });
+          return new Response(head.value[0] === 31 ? raw.pipeThrough(gzip) : raw,
+                              {headers: {"Content-Type": "application/wasm"}});
+        }
+        await stream.cancel();
+      }
+    } catch { /* The uncompressed file remains available on all hosts. */ }
+    return fetch(file);
+  };
   const ui = id => document.getElementById(id);
   const canvas = ui("canvas");
   const track = ui("track");

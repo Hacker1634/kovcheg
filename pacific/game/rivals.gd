@@ -60,7 +60,7 @@ func reset():
         item[0].hide()
     hide()
 
-func prepare_units():
+func prepare_units(warm_routes=false):
     if not nav:
         nav=preload("res://routes.gd").new()
         nav.setup(hero)
@@ -70,11 +70,21 @@ func prepare_units():
             add_child(u)
             u.setup(self,i)
             units.append(u)
+    if warm_routes:_plan_starts(true)
+
 func begin():
     reset()
     enabled=true
     show()
     prepare_units()
+    _plan_starts(false)
+    alive=units.size()
+    for t in g.arena.targets:t.model.hide()
+    g.arena.shards.hide()
+    g.arena.sparkle=0.
+    g.arena.hit_time=0.
+
+func _plan_starts(warm_only:bool):
     # Reserve distinct upper rooms on opposite approaches. Other runners
     # start on the street level to keep early encounters varied.
     var claimed={}
@@ -98,12 +108,14 @@ func begin():
                     first=id
                     nearest=cost
         claimed[first]=true
-        units[i].spawn(hero.clamp_obstacles(start),first)
-    alive=units.size()
-    for t in g.arena.targets:t.model.hide()
-    g.arena.shards.hide()
-    g.arena.sparkle=0.
-    g.arena.hit_time=0.
+        start=hero.clamp_obstacles(start)
+        if warm_only:
+            # Only seed the existing route cache. Re-evaluate the live hero
+            # position and available loot on Start, even after a long roam.
+            if units[i].available_case(first):
+                nav.path(start,units[i].loot_point(first),0,hero.interiors.case_levels[first])
+        else:
+            units[i].spawn(start,first)
 
 func clear(a:Vector3,b:Vector3)->bool:
     var n=ceili(a.distance_to(b)/.145)

@@ -67,6 +67,8 @@ var age=0.
 var defeated=0.
 var tint=[]
 const DISTANT=preload("res://art/suit_range.res")
+const CAP=preload("res://art/cap.glb")
+const BEANIE=preload("res://art/beanie.glb")
 var costume:MeshInstance3D
 var full_suit:Mesh
 var fire_count=0
@@ -100,7 +102,7 @@ func setup(owner_game,n):
         var anchor=BoneAttachment3D.new()
         actor.rig.add_child(anchor)
         anchor.bone_name="Head"
-        var hat=load("res://art/"+("cap" if n in [0,3] else "beanie")+".glb").instantiate()
+        var hat=(CAP if n in [0,3] else BEANIE).instantiate()
         anchor.add_child(hat)
         hat.transform=(actor.local_rig*actor.rig.get_bone_global_rest(actor.bones.Head)).affine_inverse()
     add_child(holder)

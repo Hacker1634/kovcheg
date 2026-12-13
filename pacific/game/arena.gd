@@ -6,6 +6,7 @@ const CAP=[30,8]
 const CADENCE=[.060,.47]
 const FILL=1.30
 const MODELS=["reef","gale"]
+const PROP_SCENES=[preload("res://art/reef.glb"),preload("res://art/gale.glb")]
 var carry=preload("res://carry.gd").new()
 var reserve=[0,0]
 var draw_time=0.
@@ -50,7 +51,7 @@ var sparkle=0.
 var last_center=Vector3.ZERO
 
 func make_core(slot):
-    return load("res://art/"+MODELS[slot]+".glb").instantiate()
+    return PROP_SCENES[slot].instantiate()
 
 func setup(g):
     game=g

@@ -1,5 +1,7 @@
 extends Node3D
 ## Sample both authored clips at the same footfall. A full cycle advances by distance.
+const Suit=preload("res://suit_mesh.gd")
+var suit_mesh=Suit.new()
 var template_actor
 var rig:Skeleton3D
 var bones={}
@@ -215,7 +217,7 @@ func sample(clip:Animation,loop=true):
 
 func _ready():
     var custom_body=body!=null
-    if not custom_body:body=load("res://art/player.glb").instantiate()
+    if not custom_body:body=suit_mesh.instantiate(template_actor==null)
     add_child(body)
     rig=body.find_children("*","Skeleton3D",true,false)[0]
     var anim=body.find_children("*","AnimationPlayer",true,false)[0]
