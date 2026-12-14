@@ -359,50 +359,12 @@ def bench(x,y,s):
         cyl(u,v,1.013,h,.096,C(['52b89b','68a9cf','ffaa61']),E,9)
         cyl(u,v,1.092,1.168,.097,IV,E,9)
         cyl(u,v,h,h+.047,.099,GOLD,E,9)
-def seed_vault():
-    # Long-term storage. Colour-coded drawer banks flank the central vault.
-    y=120.387
-    box(0,y,1.39,5.741,.923,2.77,NAVY,E)
-    box(0,y,.098,5.8,1.052,.196,INK)
-    box(0,y,2.781,5.793,1.034,.137,IV,E)
-    box(0,y-.532,2.732,5.702,.033,.036,MINT,LIGHT)
-    for s in SIDES:
-        for x in (.996,2.78):box(s*x,y-.46,1.432,.061,.142,2.547,GOLD,E)
-        for j in range(7):
-            h=.417+j*.339
-            shade=['51cc97','65d8d1','64afcd','84be4a','e4c04e','f79654','dd5d53'][j]
-            for i in range(3):
-                x=s*(1.343+i*.551)
-                box(x,y-.483,h,.516,.074,.304,IV if (i+j)%3 else CREAM,E)
-                box(x,y-.529,h,.437,.028,.131,TEAL,E)
-                box(x,y-.549,h,.344,.019,.081,INK)
-                box(x+s*.152,y-.562,h,.047,.021,.063,shade,LIGHT)
-    # Bronze tree-of-life relief on the seal.
-    for i,(r,c) in enumerate(((.902,GOLD),(.849,INK),(.768,MINT),(.714,TEAL),(.659,NAVY))):
-        q=y-.472-.016*i
-        pipe((0,q,1.447),(0,q-.029,1.447),r,c,LIGHT if c==MINT else E,32)
-    q=y-.581
-    for i in range(16):
-        a=tau*i/16
-        fruit(Vector((.807*cos(a),q,1.447+.807*sin(a))),.029,GOLD)
-    for j in range(3):
-        box(0,q,1.007+.058*j,.481+.107*j,.025,.029,MINT,LIGHT)
-    for s in SIDES:
-        line([(s*.076,q,1.168),(0,q,1.354),(s*.047,q,1.617),(s*.152,q,1.777)],.034,GOLD,E,6)
-        for i in range(3):
-            p=Vector((.032*s,q,1.319+.101*i))
-            t=Vector((s*(.463-.133*i),q,1.475+.165*i))
-            pipe(p,t,.025,GOLD,E,6,.015)
-            quad((t.x,t.y,t.z),(t.x+s*.087,t.y,t.z+.011),(t.x+s*.138,t.y,t.z+.136),
-                 (t.x-s*.013,t.y,t.z+.089),MINT,LEAF)
-    box(0,q,2.536,1.406,.033,.035,GOLD,E)
-    box(0,q,.347,1.406,.033,.035,GOLD,E)
-
 orrery(0,114.4)
 for s in SIDES:
     bench(s*5.875,109.35,s)
     for j in range(3):pod(s*(4.386+j*1.497),118.65,j+int(s>0)*3)
-seed_vault()
+from dive_pod import dive_pod
+dive_pod()
 count=0
 for ma,(vs,fs,cs,sm) in g.geo.items():
     vs[:]=[(x,y,z-5.838) for x,y,z in vs]

@@ -73,6 +73,15 @@ func _process(_dt):
 func start_rect():
     return Rect2(pad+Vector2(193 if mobile else 154,104 if mobile else 90),Vector2(213,64) if mobile else Vector2(198,46))
 
+func dive_rect():
+    var r=start_rect()
+    r.position.y+=r.size.y+9.
+    return r
+
+func terminal_rect():
+    var span=Vector2(389.,82.) if mobile else Vector2(355.,62.)
+    return Rect2(Vector2(size.x*.5,size.y*.735)-span*.5,span)
+
 func action_rect():
     var dims=Vector2.ONE*(146. if mobile else 122.)
     var c=Vector2(size.x-318.,size.y-320.) if mobile else Vector2(size.x*.72,size.y*.71)
@@ -124,6 +133,12 @@ func press(pos):
     if g.done():
         if again_rect().has_point(pos):restart()
         return true
+    if g.can_dive() and terminal_rect().has_point(pos):
+        g.interact()
+        return true
+    if not g.playing() and not g.street.selector.visible and dive_rect().has_point(pos):
+        g.visit_pod()
+        return true
     if (g.rescue.can_signal or g.nearby!=null or g.close_enough()) and action_rect().get_center().distance_to(pos)<action_rect().size.x*.56:
         g.interact()
         return true
@@ -160,6 +175,9 @@ func handle(e):
             return true
         if key==KEY_F:
             matchplay.start_circle(not e.shift_pressed)
+            return true
+        if key==KEY_P and not matchplay.playing():
+            matchplay.visit_pod()
             return true
         if key==KEY_E:
             matchplay.interact()
@@ -343,6 +361,18 @@ func objective():
             label_at(c+Vector2(-42,0),"F2",16,LETTER,true,true)
         label_at(c+Vector2(20,0),"Закрыть" if g.street.selector.visible else name_label,20 if mobile else 17,LETTER,false,true)
 
+        if not g.street.selector.visible:
+            var pod=dive_rect()
+            plate(pod,GLASS,10)
+            var key=pod.get_center()-Vector2(72,0)
+            if mobile:
+                draw_circle(key,14.,CYAN,false,2.,true)
+                for dy in [-4,3]:
+                    draw_polyline(PackedVector2Array([key+Vector2(-6,dy-2),key+Vector2(0,dy+2),key+Vector2(6,dy-2)]),CYAN,2.,true)
+            else:
+                plate(Rect2(key-Vector2(14,14),Vector2(28,28)),Color("#ffffff28"),6)
+                label_at(key,"P",17,LETTER,true,true)
+            label_at(pod.get_center()+Vector2(17,0),"На улицу" if hero.level_id==2 else "Глубина",23 if mobile else 19,CYAN,true,true)
         if not hero.actor.wardrobe_available:return
         var avatar=hero_rect()
         plate(avatar,GLASS,10)
@@ -358,6 +388,14 @@ func objective():
 
 func waypoint():
     var g=matchplay
+    if hero.level_id==2 and not g.playing():
+        var hatch=Vector3(0.,-3.78,-117.43)
+        if g.can_dive() or hero.cam.is_position_behind(hatch):return
+        var forward=hero.cam.unproject_position(hatch)
+        if forward.y<95 or forward.y>size.y*.68:return
+        plate(Rect2(forward-Vector2(100,20),Vector2(200,40)),GLASS,10)
+        label_at(forward,"ГЛУБИНА   ·   %d м"%ceili(hero.at.distance_to(Vector2(0.,-118.7))),19,MINT,true,true)
+        return
     var guiding=g.guiding()
     var collect=not g.playing() or guiding
     if g.rescue.active and hero.level_id!=2 and not g.playing() and g.rescue.sent:return
@@ -453,8 +491,9 @@ func _draw():
         vitals()
         if mobile:matchplay.street.touch_layout.end_draw(self)
     waypoint()
-    if g.rescue.can_signal or g.nearby!=null or g.close_enough():context_action()
-    if g.rescue.remaining>0. and not g.outside and not g.street.selector.visible:
+    if g.can_dive():prompt(terminal_rect(),"E","Запустить исследование",MINT)
+    elif g.rescue.can_signal or g.nearby!=null or g.close_enough():context_action()
+    if g.rescue.remaining>0. and not g.can_dive() and not g.outside and not g.street.selector.visible:
         var center=Vector2(size.x*.5,size.y*.808)
         var r=g.rescue
         var width=heavy.get_string_size(r.broadcast,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+58.

@@ -25,12 +25,12 @@
                   code = code.replace('#define BASE_PASS\n',
                       '#define BASE_PASS\n#define DISABLE_LIGHT_AREA\n#define DISABLE_LIGHT_SPOT\n');
               }
-              // All instances in this level are StandardMaterial3D glass or
-              // fragments. Custom materials are used only on individual meshes.
-              // Let ANGLE reuse their already linked non-instanced variants.
+              // The shoals use MultiMesh transforms in a custom shader.
+              // Only reuse non-instanced variants for individual meshes.
               if (typeof code === 'string' && code.includes('#define MAX_FORWARD_LIGHTS ')
                   && code.includes('#define USE_INSTANCING\n') && code.includes('#define BASE_PASS\n')
                   && !code.includes('#define USE_ADDITIVE_LIGHTING\n')
+                  && !code.includes('pelagic_species')
                   && !code.includes('m_albedo_texture_size') && !code.includes('m_albedo_tex')
                   && code.includes('#define FRAGMENT_CODE_USED\n')) {
                   code = code.replace('#define USE_INSTANCING\n', '');

@@ -2,6 +2,14 @@
 
 Battle Royale · Bayview is a single-player third-person game made in Godot 4.8. Players can explore the neighbourhood, practise on moving targets or compete against five computer-controlled rivals. The residential buildings, diner, pickup, street structures, palms, broadleaf canopy, coast and skyline were modelled for this scene.
 
+## Глубина
+
+The walk-in submersible, reef, whale, ray, moon jellies and shoals were
+created for this game. The ocean, animal motion and viewing dome are rendered
+in Godot. The dive ambience and signals were synthesised for the expedition.
+The questions and accepted answers ship in depth/catalog.json. Rarity points
+are editorial game values. Progress and candidate answers stay on the device.
+
 ## Bayview neighbourhood
 
 The nineteen accessible homes and their garages use three original residential variants generated with `source/houses.py -- --interiors`. Their furnished ground floors and upstairs rooms use `source/houses_rooms.py` and `source/houses_upper.py`. The stairs, upper landings and gameplay routes connect both floors. The diner and its seating area were made with `source/diner.py`. The sloped streets and waterfront backdrop use `source/road.py`, `source/shore.py` and `source/terraces.py`. The leaf and relief maps for the front gardens were generated with `source/hedgerow.py`. The interior navigation, camera collision checks and entrance markers were developed for Bayview.

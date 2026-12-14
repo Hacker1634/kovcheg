@@ -9,6 +9,31 @@ selection, reset, save or cancel. Tap a slot to select the item. On a keyboard,
 Esc opens the pause menu. Graphics preferences and the touch layout are saved
 on the device. Returning to the games shelf releases the iframe.
 
+## Глубина
+
+In free roam, walk into the seed bank on the lower deck of the Ark, or press
+P / Глубина to reach the hatch. Walk forward into the bathyscaphe and use
+E / Запустить исследование. The expedition accepts up to three different
+answers per station. Open the in-game keyboard for touch input. One recognized
+answer unlocks the descent. Use Esc or the close icon to disembark, and P
+to return to the street. During a match, both shortcuts are disabled.
+
+The question bank and its scoring notes are in game/depth. Saves and words
+explicitly marked for the log stay in user://depth.cfg. To rebuild the new
+content from the repository root, use Blender for the two model scripts,
+Python 3 for the generators, and ffmpeg with Vorbis for audio.
+
+```sh
+blender -b --factory-startup -P pacific/source/ark_garden.py
+blender -b --factory-startup -P pacific/source/depth_reef.py
+python pacific/source/depth_fauna.py
+python pacific/source/depth_data.py
+python pacific/source/depth_audio.py
+godot --headless --path pacific/game --import
+godot --headless --path pacific/game --script ../source/depth_checks.gd
+godot --path pacific/game --script ../source/depth_playtest.gd -- --dive-test --web-test --mobile-test
+```
+
 ## Bayview district
 
 The main and cross streets each span 104 metres. All 19 houses have a second

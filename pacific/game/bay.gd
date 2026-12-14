@@ -613,14 +613,56 @@ func _input(e):
     if checking or bench: return
     route_event(e)
 
+var dive
+var hidden_displays=[]
+var resuming_mouse=false
+
+func explore():
+    if dive or not matchplay.can_dive():return
+    dive=load("res://depth/dive.gd").new()
+    matchplay.rescue.surf.stop()
+    matchplay.rescue.horn.stop()
+    selector.peek=0.
+    selector.pinned=false
+    selector._sync()
+    resuming_mouse=Input.mouse_mode==Input.MOUSE_MODE_CAPTURED
+    Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+    mouse_look=false
+    pilot.clear_input()
+    matchplay.arena.stop_input()
+    matchplay.hud.taps.clear()
+    if gestures:gestures.taps.clear()
+    for display in [pilot,matchplay.hud,selector,gestures,quality_menu,meter]:
+        if display and display.visible:
+            hidden_displays.append(display)
+            display.hide()
+    add_child(dive)
+    dive.begin(self)
+
+func surface():
+    if not dive:return
+    cam.make_current()
+    dive.queue_free()
+    dive=null
+    for display in hidden_displays:display.show()
+    hidden_displays.clear()
+    pilot.clear_input()
+    matchplay.sync()
+    if resuming_mouse and not mobile:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+
 func route_event(e):
+    if dive:
+        dive.handle(e)
+        return
     if quality_menu and quality_menu.handle(e):return
     if web and mobile and e is InputEventMouse and e.device==InputEvent.DEVICE_ID_EMULATION:
         return
     if pilot.follow_on:
         if matchplay.hud.bag.handle(e):return
         if matchplay.hud.duel.handle(e):return
-        if matchplay.hud.handle(e):return
+        if matchplay.hud.handle(e):
+            if dive:get_viewport().set_input_as_handled()
+            return
         if matchplay.hud.pulse.handle(e):return
         if matchplay.done() and not (e is InputEventKey and e.keycode in [KEY_ESCAPE,KEY_F3,KEY_F11]):return
     if selector.handle(e):
@@ -695,6 +737,7 @@ func route_event(e):
         if e.index==touch_right:look(e.relative*.0027)
 
 func _process(dt):
+    if dive:return
     if quality_menu and quality_menu.opened:return
     update_lights()
     if checking or bench:return

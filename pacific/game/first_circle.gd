@@ -278,6 +278,8 @@ func sync():
     if hero.level_id==2:
         rescue.task="Осмотрите хранилище" if nearest>=0 else "Вернитесь на палубу"
         if nearest<0:supply_door=hero.interiors.harbor.LAB_DOOR
+        if state==State.ROAM:
+            rescue.task="Терминал готов" if can_dive() else "Войдите в батискаф"
     if nearby!=null:supply_door=Vector2.INF
     hud.queue_redraw()
 
@@ -323,8 +325,36 @@ func take(item):
     sounds.pickup.play()
     sync()
 
+func can_dive():
+    return state==State.ROAM and hero.level_id==2 and hero.at.y<=-117.62 and absf(hero.at.x)<1.07 and hero.rise<.12
+
+func visit_pod():
+    if state!=State.ROAM or windows.vaulting or hero.trial:return
+    arena.stop_input()
+    hero.clear_input()
+    hero.actor.clear_motion()
+    hero.rise=0.
+    hero.upspeed=0.
+    var boarding=hero.level_id!=2
+    hero.level_id=2 if boarding else 0
+    hero.at=Vector2(1.05,-116.8) if boarding else Vector2(-1.32,-2.47)
+    hero.heading=.47 if boarding else 0.
+    hero.orbit=hero.heading
+    hero.elevation=-.12 if boarding else -.197
+    rescue.remaining=0.
+    hero.pose(0.,0.)
+    hero.follow(0.,true)
+    street.selector.pinned=false
+    street.selector.peek=0.
+    street.selector._sync()
+    sync()
+    street.update_lights()
+
 func interact():
     if done() or not visible:return
+    if can_dive():
+        street.explore()
+        return
     if rescue.can_signal:
         rescue.activate()
         return

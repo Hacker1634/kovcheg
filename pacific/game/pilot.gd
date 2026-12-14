@@ -56,7 +56,7 @@ var heading=0.
 var zoom=2.65
 var arm_len=2.65
 var wall_blend=0.
-var shoulder=.68
+var shoulder=.18
 var rise=0.
 var upspeed=0.
 var walking=false
@@ -164,7 +164,7 @@ func home():
     heading=0.
     elevation=-.197
     zoom=2.65
-    shoulder=.68
+    shoulder=.18
     right=true
     rise=0.
     upspeed=0.
@@ -620,12 +620,12 @@ func follow(dt:float,snap:bool):
     if eye_id==-1:glance=glance.lerp(Vector2.ZERO,1. if snap else 1.-exp(-dt*13.))
     var camera_pitch=clampf(elevation+glance.y+stair_pitch,-1.03,.47)
     var arm=Basis(Vector3.UP,camera_yaw())*Basis(Vector3.RIGHT,camera_pitch)
-    var offset=(1. if right else -1.)*(.515 if focus else clampf(zoom*.256,.35,.72))
+    var offset=(1. if right else -1.)*(.36 if focus else clampf(zoom*.063,.095,.21))
     var narrow=0.
     if street.web and not street.mobile:
         var pixels=get_window().size
         narrow=1.-smoothstep(.44,1.03,float(pixels.x)/maxi(1,pixels.y))
-        offset*=1.-narrow*(.36 if focus else .58)
+        offset*=1.-narrow*(.54 if focus else .59)
     if on_stair:offset*=.48
     shoulder=lerpf(shoulder,offset,fade)
     var full=arm.z*desired_len+arm.x*shoulder

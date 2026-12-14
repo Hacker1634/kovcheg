@@ -128,7 +128,9 @@ func _init():
     for side in [-1,1]:
         crate(side*5.875-2.325,side*5.875+2.325,108.35,110.35,LAB_FLOOR,2.4)
         crate(side*5.875-2.325,side*5.875+2.325,117.65,119.65,LAB_FLOOR,2.76)
-    crate(-2.9,2.9,119.82,120.9,LAB_FLOOR,2.85)
+        crate(side*2.1-.7,side*2.1+.7,117.4,120.9,LAB_FLOOR,2.95)
+    crate(-1.4,1.4,119.64,120.9,LAB_FLOOR,2.95)
+    slab(-1.4,1.4,117.4,119.64,LAB_FLOOR+2.35,LAB_FLOOR+2.95)
     # Inscribe the central tree bed with narrow bands so the player can
     # walk around the planter instead of hitting an invisible square.
     for i in range(-9,9):
