@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://openrouter.ai/api/v1"
     llm_max_tokens: int = 800
     llm_temperature: float = 0.7
+    depth_api_key: str = ""
+    depth_api_model: str = "google/gemini-2.5-flash-lite"
+    depth_api_daily_limit: int = 150
+    depth_ollama_model: str = ""
+    depth_ollama_url: str = "http://127.0.0.1:11434"
     assistant_max_chunks: int = 5  # сколько фрагментов подавать в контекст
     assistant_rate_limit_minutes: int = 0  # ограничение частоты вопросов (0 = без лимита)
 

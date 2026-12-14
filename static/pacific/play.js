@@ -80,6 +80,54 @@
     } catch { /* The uncompressed file remains available on all hosts. */ }
     return fetch(file);
   };
+  // Keep the Mini App's authentication in the browser. The game receives a verdict only.
+  window.pacificJudge = async (station, answer, report) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 14500);
+    let verdict = {decision: "unavailable"};
+    try {
+      const headers = {"Content-Type": "application/json"};
+      const local = location.origin === "http://127.0.0.1:8012";
+      const host = window.parent.location.origin === location.origin ? window.parent : window;
+      const init = host.Telegram?.WebApp?.initData;
+      if (local) headers["X-Depth-Client"] = "native";
+      else if (init) headers["X-Telegram-Init-Data"] = init;
+      else if (["127.0.0.1", "localhost"].includes(location.hostname)) {
+        headers["X-Telegram-Init-Data"] = "DEV";
+      }
+      const endpoint = local ? "http://127.0.0.1:8013/api/depth/local" : "/api/depth/judge";
+      const response = await fetch(endpoint, {
+        method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
+        headers, body: JSON.stringify({station, answer}), signal: controller.signal,
+      });
+      if (response.ok) verdict = await response.json();
+      else if (response.status === 422) verdict = {decision: "no"};
+    } catch { /* The same sealed submission can be checked again. */ }
+    finally { clearTimeout(timeout); }
+    report(JSON.stringify(verdict));
+  };
+  // Only authenticated matches count towards a shared table. Guests play locally.
+  let gameHost;
+  try { if (window.parent.location.origin === location.origin) gameHost = window.parent; }
+  catch { /* No authentication shared across origins. */ }
+  if (gameHost?.Telegram?.WebApp?.initData) {
+    window.pacificRank = async (ticket, mode, rounds, report) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      let result = null;
+      try {
+        const response = await fetch("/api/depth/rank", {
+          method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
+          headers: {"Content-Type": "application/json",
+                    "X-Telegram-Init-Data": gameHost.Telegram.WebApp.initData},
+          body: JSON.stringify({mode, rounds: JSON.parse(rounds)}), signal: controller.signal,
+        });
+        if (response.ok) result = await response.json();
+      } catch { /* Offline results remain accessible on this device. */ }
+      finally { clearTimeout(timer); }
+      report(ticket, JSON.stringify(result));
+    };
+  }
   const ui = id => document.getElementById(id);
   const canvas = ui("canvas");
   const track = ui("track");

@@ -16,6 +16,8 @@ RUN pip install --no-cache-dir "."
 # Remove stubs before copying real code
 RUN rm -rf app
 COPY app ./app
+COPY pacific/game/depth/catalog.json ./pacific/game/depth/catalog.json
+COPY pacific/game/depth/modes.json ./pacific/game/depth/modes.json
 COPY static ./static
 COPY main.py ./
 COPY scripts ./scripts

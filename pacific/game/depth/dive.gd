@@ -26,20 +26,122 @@ var key_top=0.
 var last_key=""
 var clicked=0.
 var feedback=""
-var tint=PALE
-var pending=""
 var clock=0.
 var dust=[]
 var prev_auto_quit=false
 var test_mode=false
-var review=false
+var phase="ready"
+var elapsed=0.
+var closing=false
+var judge
 var flash=0.
+const CHOICES={
+    "ocean":["Океан","Редкие виды","Назови редкий ответ и погрузись глубже.","#6ef9df"],
+    "atlas":["Атлас","Страны и города","Вспомни необычный ответ о нашей планете.","#77edac"],
+    "orbit":["Орбита","Звёздная память","Запомни вспышки и повтори их по порядку.","#c69bff"],
+    "lab":["Лаборатория","Найди образец","Выбери один подходящий образец из четырёх.","#d3f879"],
+    "cipher":["Шифр","Логика и числа","Подбери код по условию. Чем реже ответ, тем лучше.","#ffc16c"],
+    "archive":["Архив","Собери слово","Нажимай на части слова в правильном порядке.","#ff96af"]
+}
+const RUBY=Color("#ff4857")
+var puzzle=preload("res://depth/challenges.gd").new()
+var board={}
+var total_tab=false
+var prior_phase="menu"
+var online=false
+var syncing=false
+var unsynced=false
+var rank_callback
+var ticket=0
+
+func refresh_board(send=false):
+    ticket+=1
+    board=book.local_rating(send)
+    syncing=false
+    unsynced=false
+    if not online or test_mode:return
+    var host=JavaScriptBridge.get_interface("window")
+    if not host or host.pacificRank==null:return
+    syncing=true
+    rank_callback=JavaScriptBridge.create_callback(on_ranking)
+    host.pacificRank(ticket,book.mode,JSON.stringify(book.rounds if send else []),rank_callback)
+
+func on_ranking(args):
+    if closing or args.size()!=2 or int(args[0])!=ticket:return
+    syncing=false
+    var data=JSON.parse_string(str(args[1]))
+    unsynced=not (data is Dictionary and data.has("game") and data.has("match") and data.has("overall") and data.has("board"))
+    if not unsynced:
+        board=data
+        if book.done() and board.match.score!=book.metres*10:unsynced=true
+
+func select_game(id):
+    book.save()
+    book.select(id)
+    book.save()
+    ocean.set_theme_id(book.mode)
+    ocean.move_to(0 if book.done() else book.metres,true)
+    refresh_board()
+    change("menu")
+
+func show_game():
+    if book.done():
+        book.restart()
+        ocean.move_to(0,true)
+        refresh_board()
+    if not book.record.is_empty():change("result")
+    elif not book.correction.is_empty():change("confirm")
+    elif not book.locked.is_empty():change("offline")
+    elif book.deadline>0.:
+        start_input()
+        if book.remaining()<=0.:finish("timeout")
+    else:begin_round()
+
+func start_input(again=false):
+    var keep_keys=keyboard
+    field.clear()
+    feedback=""
+    change("input")
+    if book.mode in book.TAP:
+        if again:puzzle.retry()
+        else:puzzle.prepare(book.mode,book.question(),book.draw_seed+book.station)
+        if book.attempt==2 and not again:
+            if book.mode in ["archive","lab"]:
+                puzzle.blocked=int(book.cfg.get_value(book.section,"blocked",-1))
+                puzzle.used=book.cfg.get_value(book.section,"used",[]).duplicate()
+                puzzle.cursor=puzzle.used.size()
+    else:
+        if not again:
+            layout=2 if book.mode=="cipher" and book.question().id not in ["alphabet","roman","museum"] else 0
+            if book.question().id in ["roman","museum"]:layout=1
+        keyboard=keep_keys if again else false
+        arrange()
+        field.grab_focus()
+
+func pick_answer(key):
+    if phase!="input" or book.mode not in book.TAP:return
+    var word=puzzle.pick(key)
+    if word.is_empty():return
+    if not book.commit(word):
+        if not book.record.is_empty():present()
+        return
+    if word=="!":
+        book.cfg.set_value(book.section,"blocked",puzzle.wrong)
+        book.cfg.set_value(book.section,"used",puzzle.used.duplicate())
+        finish("miss")
+    else:finish("ok",word,50,"Серия")
+
 
 func begin(world):
     street=world
     test_mode="--dive-test" in OS.get_cmdline_user_args()
     book=Logbook.new(test_mode)
-    review=book.found.size()>=3
+    if OS.has_feature("web") and not test_mode:
+        var host=JavaScriptBridge.get_interface("window")
+        online=host!=null and host.pacificRank!=null
+        if online:
+            book.player=1
+            book.select(book.mode)
     z_index=105
     mouse_filter=Control.MOUSE_FILTER_IGNORE
     prev_auto_quit=get_tree().quit_on_go_back
@@ -50,7 +152,8 @@ func begin(world):
     normal.variation_embolden=.13
     ocean=Ocean.new()
     add_child(ocean)
-    ocean.move_to(book.depth(),true)
+    ocean.set_theme_id(book.mode)
+    ocean.move_to(0 if book.done() else book.metres,true)
     ocean.sound(book.sound)
     var glass=ColorRect.new()
     glass.name="Glass"
@@ -77,17 +180,16 @@ func begin(world):
     field.add_theme_stylebox_override("normal",style)
     field.add_theme_stylebox_override("focus",plate(Color.TRANSPARENT,15,Color("#62dbc7")))
     field.text_submitted.connect(func(_value):submit())
-    field.text_changed.connect(func(_value):
-        if not pending.is_empty():
-            pending=""
-            feedback="")
     add_child(field)
     var random=RandomNumberGenerator.new()
     random.seed=871
     for i in 168:dust.append(Vector4(random.randf(),random.randf(),random.randf_range(.33,1.9),random.randf()))
     get_viewport().size_changed.connect(arrange)
-    arrange()
-    if field.visible:field.grab_focus()
+    judge=preload("res://depth/judge.gd").new()
+    add_child(judge)
+    judge.verdict.connect(checked)
+    refresh_board()
+    change("menu")
 
 func arrange():
     var window=get_viewport().get_visible_rect().size
@@ -95,29 +197,46 @@ func arrange():
     scale=Vector2.ONE*factor
     size=window/factor
     var w=minf(size.x*(.875 if size.y>size.x else .82),1124.)
-    var h=330. if size.y<1200. else 387.
+    var h=350. if size.y<1200. else 387.
     if keyboard:key_top=size.y-(355. if size.y<1200. else 475.)
     else:key_top=size.y-maxf(49.,.069*size.y)
     panel=Rect2(roundf((size.x-w)*.5),roundf(key_top-h),w,h)
     field.position=panel.position+Vector2(32.,h-109.)
     field.size=Vector2(w-384.,77.)
-    field.visible=not book.done() and not review
+    field.visible=phase=="input" and book.mode not in book.TAP
     queue_redraw()
 
 func _notification(what):
     if what==NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready() and street:
         back()
 
+func begin_round():
+    if phase not in ["menu","ready","result"]:return
+    if book.done():return
+    book.start()
+    start_input()
+
+func change(mode):
+    phase=mode
+    elapsed=0.
+    keyboard=false
+    buttons.clear()
+    arrange()
+
 func back():
     if keyboard:
         keyboard=false
         arrange()
-    else:
+    elif phase=="rank":change(prior_phase)
+    elif phase=="pilots":change("menu")
+    elif not closing:
+        closing=true
         book.save()
         get_tree().quit_on_go_back=prev_auto_quit
         street.surface()
 
 func handle(e):
+    if closing:return
     if e is InputEventKey and e.pressed:
         var k=e.keycode
         if k==KEY_ESCAPE:
@@ -125,9 +244,10 @@ func handle(e):
             get_viewport().set_input_as_handled()
         elif k in [KEY_ENTER,KEY_KP_ENTER]:
             if not e.echo:
-                if review:descend()
-                elif not book.done() and field.text.strip_edges().is_empty() and not book.found.is_empty():descend()
-                elif not book.done():submit()
+                if phase=="input":submit()
+                elif phase=="menu":show_game()
+                elif phase=="ready" or (phase=="result" and elapsed>.48):begin_round()
+                elif phase=="confirm" and elapsed>.32:approve()
             get_viewport().set_input_as_handled()
         elif not field.has_focus() and field.visible:field.grab_focus()
         return
@@ -154,7 +274,29 @@ func handle(e):
 func action(key):
     clicked=.125
     last_key=key
+    if key.begins_with("pick"):
+        pick_answer(key)
+        return
+    if key.begins_with("game_"):
+        select_game(key.trim_prefix("game_"))
+        return
+    if key.begins_with("pilot_"):
+        book.save()
+        book.player=int(key.right(1))
+        book.select(book.mode)
+        select_game(book.mode)
+        return
     match key:
+        "menu":select_game(book.mode)
+        "pilots":change("pilots")
+        "rating":
+            prior_phase=phase
+            total_tab=false
+            change("rank")
+        "update":refresh_board(prior_phase=="result" and book.done())
+        "return":change(prior_phase)
+        "overall":total_tab=true
+        "theme":total_tab=false
         "exit","surface":
             keyboard=false
             back()
@@ -164,28 +306,22 @@ func action(key):
             ocean.sound(book.sound)
             book.save()
         "send":submit()
-        "clue":
-            pending=""
-            say(book.hint(),AMBER)
-        "next":descend()
-        "skip":
-            if book.found.is_empty():
-                review=true
-                keyboard=false
-                pending=""
-                arrange()
-            else:descend()
-        "cancel":
-            review=false
-            arrange()
-        "record":
-            book.log_word(pending)
-            field.clear()
-            pending=""
-            say("Сохранено на этом устройстве. Можно ответить ещё раз.",FOAM)
+        "clue":feedback=book.question().hint
+        "start":show_game()
+        "next":
+            if elapsed>.4:begin_round()
+        "approve":approve()
+        "reject":
+            if phase=="confirm":finish("declined")
+        "check":
+            if phase=="offline":check_remote()
+        "continue":
+            if phase=="offline":finish("unavailable")
         "retry":
             book.restart()
-            new_station()
+            ocean.move_to(0,true)
+            refresh_board()
+            begin_round()
         "keys":
             keyboard=not keyboard
             arrange()
@@ -199,64 +335,77 @@ func action(key):
                 var pos=field.caret_column
                 field.delete_text(pos-1,pos)
                 field.caret_column=pos-1
-            pending=""
-            feedback=""
         _:
-            if key.length()==1:
+            if key.length()==1 and field.visible:
                 if field.has_selection():field.delete_text(field.get_selection_from_column(),field.get_selection_to_column())
                 field.insert_text_at_caret(key)
     if field.visible:field.grab_focus()
     queue_redraw()
 
-func say(message,color):
-    feedback=message
-    tint=color
-
 func submit():
-    if book.done() or review:return
+    if phase!="input" or book.mode in book.TAP or closing:return
     var word=field.text.strip_edges()
-    if book.normalize(word).is_empty():
-        if not book.found.is_empty():descend()
-        else:say("Напишите слово или откройте подсказку.",PALE)
+    if not book.commit(word):
+        if not book.record.is_empty():present()
+        else:feedback="Сначала впишите ответ."
         return
-    var row=book.find_answer(word)
-    pending=""
-    if not row:
-        say("В словаре нет такого ответа. Записать?",ALERT)
-        pending=word
-        field.select_all()
+    var row=book.exact(word)
+    if row:
+        finish("ok",row[0],int(row[1]),"Словарь")
+        return
+    var proposal=book.candidate(word)
+    if proposal:
+        book.suggest(proposal[0],int(proposal[1]),"Словарь")
+        change("confirm")
+    elif book.mode!="ocean" or book.question().id in ["earth_oceans","russian_seas"] or book.normalize(word).is_valid_int():
+        finish("miss")
+    else:check_remote()
+
+func check_remote():
+    if book.locked.is_empty() or book.done() or judge.active:return
+    change("checking")
+    judge.check(book.question().id,book.locked)
+
+func checked(reply):
+    if phase!="checking" or closing or book.locked.is_empty():return
+    match reply.decision:
+        "typo":
+            book.suggest(reply.name,int(reply.rank),"Нейросеть")
+            change("confirm")
+        "yes":
+            var row=book.exact(reply.name)
+            if row:finish("ok",row[0],int(row[1]),"Нейросеть")
+            else:finish("ok",reply.name,int(reply.rank),"Нейросеть")
+        "no":finish("miss","",0,"Нейросеть")
+        _:change("offline")
+
+func approve():
+    if phase!="confirm" or book.correction.is_empty():return
+    var c=book.correction
+    finish("ok",c.word,int(c.rank),c.source)
+
+func finish(status,word="",rank=0,source=""):
+    if not book.settle(status,word,rank,source):return
+    if book.record.is_empty():
         ocean.ping(false)
+        start_input(true)
         return
-    if not book.accept(row):
-        say("«"+str(row[0])+"» уже есть. Попробуйте другой ответ.",AMBER)
-        field.select_all()
-        return
-    field.clear()
-    keyboard=false
-    flash=1.
-    ocean.ping(true)
-    var pts=book.score(row)
-    say(("Редкая находка!   " if pts>=75 else "")+str(row[0])+"   +"+str(pts)+"   ·   "+("Можно погрузиться или ответить ещё" if book.found.size()<3 else "Все три найдены"),FOAM)
-    if book.found.size()==3:review=true
-    arrange()
+    present()
 
-func descend():
-    if book.done():return
-    var samples=[]
-    if book.found.is_empty():samples=book.question().answers.slice(0,3).map(func(entry):return entry[0])
-    book.advance()
-    new_station()
-    if not samples.is_empty():say("Прошлый вопрос   ·   "+"   /   ".join(samples),PALE)
-
-func new_station():
-    keyboard=false
-    review=false
-    feedback=""
-    pending=""
+func present():
+    if book.mode in book.TAP and puzzle.kind==book.mode and not puzzle.answer.is_empty():
+        book.record.solution=puzzle.answer
+        book.save()
+    if book.done():refresh_board(true)
     field.clear()
-    arrange()
-    ocean.move_to(book.depth())
-    if field.visible:field.grab_focus()
+    if book.record.gain>0:
+        ocean.ping(true)
+        flash=1.
+        ocean.move_to(book.metres)
+        change("plunge")
+    else:
+        ocean.ping(false)
+        change("result")
 
 func plate(fill:Color,radius:int,outline=Color.TRANSPARENT):
     var id=[fill,radius,outline]
@@ -289,7 +438,11 @@ func button(key,r,title,accent=false,points=24):
     if not title.is_empty():label(r.get_center(),title,points,INK if accent else PAPER,true,true,r.size.x-22.)
 
 func _process(dt):
+    if closing:return
+    elapsed+=dt
     clock+=minf(dt,.06)
+    if phase=="input" and book.remaining()<=0.:finish("timeout")
+    if phase=="plunge" and ocean.descent<=0.:change("result")
     clicked=maxf(clicked-dt,0.)
     flash=maxf(flash-dt*1.24,0.)
     queue_redraw()
@@ -317,7 +470,7 @@ func viewport_marks():
             draw_line(a,a+Vector2(0,8.+intensity*27.*f.z),Color(.7,1.,1.,.32*intensity),1.6,true)
     if flash>.0:
         var c=Vector2(size.x*.5,panel.position.y*.61)
-        draw_arc(c,40.+(1.-flash)*225.,.0,TAU,85,Color(.38,1.,.86,.35*flash),2.6,true)
+        draw_arc(c,40.+(1.-flash)*225.,.0,TAU,85,Color(grade_color(book.record.get("rank",0)),.52*flash),2.6,true)
     var x=maxf(62.,size.x*.061)
     var y=maxf(74.,size.y*.073)
     if keyboard and size.y<1200.:
@@ -329,15 +482,16 @@ func viewport_marks():
         var start=center+Vector2(0,i*10.-9.)
         draw_polyline(PackedVector2Array([start+Vector2(-12,0),start+Vector2(0,7),start+Vector2(12,0)]),FOAM,3.5,true)
     label(center+Vector2(42,0),"Г Л У Б И Н А",28,PAPER,true)
-    var level=lerpf(ocean.target,ocean.previous,smoothstep(.0,1.,ocean.descent))
+    var level=ocean.displayed_depth()
+    var lobby=phase in ["menu","rank","pilots"]
     var area="Солнечный риф"
     if level>=150.:area="Сумеречные воды"
-    if level>=900.:area="Синий каньон"
-    if level>=2500.:area="Ночная равнина"
-    if level>=5000.:area="Сад медуз"
-    if level>=8000.:area="Впадина «Ковчег»"
-    label(Vector2(x,y+81),"%d м"%roundi(level),55,PAPER,true)
-    if not keyboard or size.y>=1200.:label(Vector2(x,y+133),area,23,PALE)
+    if level>=390.:area="Синий каньон"
+    if level>=710.:area="Ночная равнина"
+    if level>=1100.:area="Сад медуз"
+    if level>=1550.:area="Впадина «Ковчег»"
+    if not lobby:label(Vector2(x,y+81),"%d м"%roundi(level),55,PAPER,true)
+    if not lobby and (not keyboard or size.y>=1200.):label(Vector2(x,y+133),area,23,PALE)
     var c=Vector2(size.x-x-36,y+11)
     button("exit",Rect2(c-Vector2(36,36),Vector2(72,72)),"")
     for s in [-1,1]:
@@ -351,16 +505,63 @@ func viewport_marks():
     else:
         for s in [-1,1]:draw_line(c+Vector2(4,5*s),c+Vector2(15,-5*s),ALERT,2.5,true)
     var right=size.x-x
-    var score="%d"%book.points
-    label(Vector2(right-40,y+91),"ОЧКИ",18,PALE,true,true)
-    label(Vector2(right-40,y+134),score,36,AMBER,true,true)
+    if lobby:return
+    var score="%d"%(roundi(level)*10)
+    label(Vector2(right-64,y+91),"ОЧКИ",18,PALE,true,true)
+    label(Vector2(right-64,y+134),score,36,RUBY if book.record.get("rank",0)>=90 else AMBER,true,true)
     if keyboard and size.y<1200.:return
     var middle=maxf(y+283.,(panel.position.y+212.)*.5)
+    var glide=fposmod(level*.4,13.)
     for i in range(-9,10):
-        var p=Vector2(x,middle+i*13.)
+        var p=Vector2(x,middle+i*13.-glide)
         draw_line(p,p+Vector2(24 if i%3==0 else 10,0),Color(.74,.96,1.,.7-.036*abs(i)),2.)
     var mark=Vector2(x+31,middle)
     draw_colored_polygon(PackedVector2Array([mark,mark+Vector2(13,7),mark+Vector2(13,-7)]),AMBER)
+
+func paint_timer(left,top,w):
+    var fraction=book.remaining()/book.LIMIT
+    var tone=FOAM if fraction>.4 else (AMBER if fraction>.2 else ALERT)
+    var rail=Rect2(left,top+14.,w-64.,5.)
+    box(rail,Color("#28465a"),2)
+    if fraction>0.:box(Rect2(rail.position,Vector2(rail.size.x*fraction,5)),tone,2)
+    var c=Vector2(left+w-113.,top+60.)
+    if fraction<.21:draw_circle(c,31.+4.*sin(clock*8.),Color(.98,.46,.38,.16))
+    draw_arc(c,28.,0.,TAU,54,Color("#28465a"),3.5,true)
+    draw_arc(c,28.,-PI*.5,TAU*fraction-PI*.5,54,tone,4.,true)
+    label(c,str(ceili(book.remaining())),23,tone,true,true)
+
+func quality(rank):
+    if rank>=90:return "Легендарный"
+    if rank>=75:return "Очень редкий"
+    if rank>=55:return "Редкий"
+    if rank>=35:return "Необычный"
+    return "Обычный"
+
+func grade_color(rank):
+    if rank>=90:return RUBY
+    if rank>=75:return Color("#d0abff")
+    if rank>=55:return Color("#69d8ff")
+    if rank>=35:return FOAM
+    return PALE
+
+func plunge_view():
+    var r=book.record
+    var shade=grade_color(r.rank)
+    var t=1.-ocean.descent
+    var center=Vector2(size.x*.5,size.y*.777)
+    var w=clampf(heavy.get_string_size(r.word,HORIZONTAL_ALIGNMENT_LEFT,-1,35).x+160.,575.,size.x*.82)
+    center.y+=65.*(1.-smoothstep(0.,.21,t))
+    var visible_depth=roundi(ocean.displayed_depth())
+    var gained=clampi(visible_depth-(book.metres-r.gain),0,r.gain)
+    box(Rect2(center-Vector2(w*.5,100),Vector2(w,194)),Color("#051627e3"),26,Color(shade,.7))
+    label(center-Vector2(0,66),quality(r.rank).to_upper()+" ОТВЕТ",20,shade,true,true)
+    label(center-Vector2(0,25),r.word,34,PAPER,true,true,w-56.)
+    label(center+Vector2(0,40),"+%d м"%gained,62,shade,true,true)
+    var edge=center.x-w*.5+22.
+    var step=(w-44.)/30.
+    for i in 30:
+        var span=18.+32.*sin(PI*t)*(.5+.5*sin(clock*7.+i*.77))
+        draw_rect(Rect2(edge+i*step,center.y+111.,step-5.,span),shade if i<30.*t else Color("#52819391"))
 
 func draw_terminal():
     var top=panel.position
@@ -369,49 +570,79 @@ func draw_terminal():
     var bottom=top.y+h
     var left=top.x+32.
     var right=top.x+w-32.
+    if phase=="result" and book.done():
+        draw_finish(grade_color(book.record.get("rank",0)) if book.record.get("gain",0)>0 else ALERT)
+        return
     box(panel.grow(4.),Color("#05112177"),30)
     box(panel,Color("#06192bf6"),26,Color("#6596ae9b"))
-    var progress=float(book.station)/book.questions.size()
-    var rail=Rect2(left,top.y+11,w-64.,3.)
-    draw_rect(rail,Color("#224154"))
-    draw_rect(Rect2(rail.position,Vector2(rail.size.x*progress,3)),FOAM)
-    if book.done():
-        label(top+Vector2(32,59),"ЖУРНАЛ   /   КОВЧЕГ",22,AMBER,true)
-        label(top+Vector2(32,122),"Достигнуто дно впадины",42,PAPER,true)
-        label(top+Vector2(32,187),"Станций с ответами   %d из %d      •      Очки   %d      •      Рекорд   %d"%[book.solved,book.station,book.points,book.best],25,PALE)
-        button("surface",Rect2(left,bottom-104,310,73),"На нижнюю палубу")
-        button("retry",Rect2(right-410,bottom-104,410,73),"Новая экспедиция",true,27)
+    var station=CHOICES[book.mode][0].to_upper()+"    /    РАУНД  %d ИЗ 5"%mini(book.station+1,5)
+    var center=panel.get_center()
+    var slot=Rect2(right-358.,bottom-106.,358.,75.)
+    var first=Rect2(left,bottom-106.,320.,75.)
+    var line=Vector2(left,top.y+111)
+    var line2=Vector2(left,top.y+174.)
+    if phase=="result":
+        var r=book.record
+        var gain=int(r.get("gain",0))
+        var ok=gain>0
+        var col=grade_color(r.rank) if ok else ALERT
+        var heading=CHOICES[book.mode][0].to_upper()+"   /   РАУНД  %d ИЗ 5"%book.station
+        label(Vector2(left,top.y+48.),heading,23,col,true)
+        var verdict="Время вышло"
+        var detail="Подходят   ·   "+r.get("examples","")
+        if ok:
+            verdict="%s    +%d м"%[r.word,gain]
+            detail=quality(r.rank)+" ответ    ·    "+r.source+"    ·    +%d очков"%(gain*10)
+        elif r.get("status")=="miss":verdict="Ответ «"+str(r.word)+"» не засчитан"
+        elif r.get("status")=="declined":verdict="Исправление отклонено"
+        elif r.get("status")=="unavailable":verdict="Ответ не удалось проверить"
+        if not ok and book.mode in book.TAP:
+            if r.status=="miss":verdict="В этот раз не получилось"
+            if book.mode=="orbit":detail="Цепочка прервана. Следующая серия начнётся с нуля."
+            elif not r.get("solution","").is_empty():detail="Верный ответ   ·   "+r.solution
+        label(line,verdict,39,col if ok else PAPER,true,false,w-64.)
+        label(line2,detail,26,col if ok else PALE,false,false,w-64.)
+        label(Vector2(left,bottom-68.),"Глубина  %d м   ·   Верно  %d из %d"%[book.metres,book.solved,book.station],24,col,true,false,w-475.)
+        button("next",slot,"Дальше",true,28)
         return
-    label(Vector2(left,top.y+56),"СТАНЦИЯ  %02d   /   %02d"%[book.station+1,book.questions.size()],22,FOAM,true)
-    for i in 3:
-        var p=Vector2(left+262.+i*26.,top.y+55.)
-        draw_circle(p,7.,AMBER if i<book.found.size() else Color("#385769"),true,-1.,true)
-    if review:
-        if book.found.is_empty():
-            label(Vector2(left,top.y+122),"Пропустить станцию без очков?",36,PAPER,true)
-            label(Vector2(left,top.y+184),"Можно вернуться к вопросу или перейти к следующему.",26,PALE,false,false,w-64.)
-            button("cancel",Rect2(left,bottom-109,310,77),"Ещё подумать")
-        else:
-            label(Vector2(left,top.y+122),"Собрано три ответа",38,PAPER,true)
-            label(Vector2(left,top.y+185),"     ".join(book.found.map(func(row):return "%s  +%d"%[row[0],row[1]])),27,AMBER,true,false,w-64.)
-        button("next",Rect2(right-345,bottom-109,345,77),"Погрузиться",true,28)
+    if phase=="checking":
+        var c=center-Vector2(0,67)
+        for i in 3:draw_arc(c,23.+20.*fposmod(elapsed+i*.33,1.),0.,TAU,48,Color(FOAM,1.-fposmod(elapsed+i*.33,1.)),2.6,true)
+        label(center+Vector2(0,20),"Нейросеть проверяет «"+book.locked+"»",33,PAPER,true,true,w-64.)
+        label(center+Vector2(0,81),"Таймер остановлен",25,PALE,false,true)
         return
-    button("clue",Rect2(right-406,top.y+26,187,59),"Подсказка",false,23)
-    button("skip",Rect2(right-207,top.y+26,207,59),"Пропустить" if book.found.is_empty() else "Погрузиться",not book.found.is_empty(),23)
+    label(Vector2(left,top.y+58.),station,23,FOAM,true)
+    if phase=="confirm":
+        label(line,book.locked+"    →    "+book.correction.word,38,PAPER,true,false,w-64.)
+        label(line2,book.correction.source+" предлагает исправить написание. Принять?",25,PALE,false,false,w-64.)
+        button("reject",first,"Ввести заново" if book.attempt==1 else "Не засчитывать")
+        button("approve",slot,"Исправить",true,28)
+        return
+    if phase=="offline":
+        label(line,"Не удалось проверить «"+book.locked+"»",36,PAPER,true,false,w-64.)
+        var offline="Повторите проверку или используйте вторую попытку." if book.attempt==1 else "Можно повторить проверку или пройти дальше без очков."
+        label(line2,offline,25,PALE,false,false,w-64.)
+        button("continue",first,"Ввести заново" if book.attempt==1 else "Без очков")
+        button("check",slot,"Проверить ещё раз",true,26)
+        return
+    paint_timer(left,top.y,w)
+    if book.mode in book.TAP:
+        label(Vector2(right-235,top.y+58.),"Серия  ×%d"%book.streak,23,AMBER,true,true)
+        puzzle.paint(self)
+        return
+    button("clue",Rect2(right-282.,top.y+30.,189.,58.),"Подсказка",false,23)
     var question=book.question().text
-    var mid=top.y+(128. if h<350. else 141.)
-    var points=36 if h<350. else 38
+    var mid=top.y+(135. if h<=350. else 153.)
+    var points=36 if h<=350. else 38
     var length=heavy.get_string_size(question,HORIZONTAL_ALIGNMENT_LEFT,-1,points).x
-    if length>w-64.:
+    if length>(w-64.)*1.1:
         var a=question.rfind(" ",question.length()/2+5)
         label(Vector2(left,mid-20),question.left(a),points-3,PAPER,true,false,w-64.)
         label(Vector2(left,mid+19),question.substr(a+1),points-3,PAPER,true,false,w-64.)
-    else:label(Vector2(left,mid),question,points,PAPER,true)
-    var info="До трёх ответов. Чем реже ответ, тем больше очков."
-    if book.found.size()>0:info="Найдено   ·   "+"   /   ".join(book.found.map(func(row):return row[0]))
+    else:label(Vector2(left,mid),question,points,PAPER,true,false,w-64.)
+    var info="Попытка 1 из 2    ·    Редкий ответ даёт больше метров" if book.attempt==1 else "Последняя попытка    ·    Введите другой ответ"
     if not feedback.is_empty():info=feedback
-    label(Vector2(left,bottom-146.),info,25,PALE if feedback.is_empty() else tint,false,false,w-(295. if not pending.is_empty() else 70.))
-    if not pending.is_empty():button("record",Rect2(right-202,bottom-171,202,52),"В журнал",false,22)
+    label(Vector2(left,bottom-147.),info,25,PALE if feedback.is_empty() and book.attempt==1 else AMBER,false,false,w-68.)
     var kc=Vector2(right-260,bottom-70)
     button("keys",Rect2(kc-Vector2(45,39),Vector2(90,78)),"")
     draw_rect(Rect2(kc-Vector2(23,15),Vector2(46,30)),PAPER,false,2.4,true)
@@ -440,5 +671,157 @@ func _draw():
     if not book:return
     buttons.clear()
     viewport_marks()
-    draw_terminal()
+    if phase in ["menu","rank","pilots"]:draw_lobby()
+    elif phase=="plunge":plunge_view()
+    else:draw_terminal()
     if keyboard:draw_keyboard()
+
+func emblem(id,c,hue):
+    var dim=Color(hue,.45)
+    match id:
+        "ocean":
+            for j in 3:
+                var pts=PackedVector2Array()
+                for i in 29:pts.append(c+Vector2((i-14)*1.55,j*10.-10.+4.*sin(i*.28+clock*2.+j*.53)))
+                draw_polyline(pts,hue,3.,true)
+        "atlas":
+            draw_arc(c,20,0.,TAU,48,hue,2.4,true)
+            draw_line(c-Vector2(20,0),c+Vector2(20,0),hue,2.,true)
+            var pts=PackedVector2Array()
+            for i in 41:pts.append(c+Vector2(9*cos(TAU*i/40.),20*sin(TAU*i/40.)))
+            draw_polyline(pts,hue,2.,true)
+        "orbit":
+            draw_circle(c,9.,hue)
+            draw_arc(c,22,0.,TAU,48,dim,2.,true)
+            draw_circle(c+Vector2.from_angle(clock*1.35)*22.,5.,hue)
+            draw_circle(c+Vector2.from_angle(clock*1.35+PI)*22.,3.,hue)
+        "lab":
+            draw_polyline(PackedVector2Array([c+Vector2(-6,-19),c+Vector2(-6,-4),c+Vector2(-18,17),c+Vector2(18,17),c+Vector2(6,-4),c+Vector2(6,-19)]),hue,2.7,true)
+            draw_line(c-Vector2(11,19),c+Vector2(11,-19),hue,3.,true)
+            draw_line(c+Vector2(-11,6),c+Vector2(11,6),hue,2.,true)
+            draw_circle(c+Vector2(0,1.8*sin(clock*2.)),2.6,hue)
+        "cipher":
+            for s in [-1,1]:
+                draw_polyline(PackedVector2Array([c+Vector2(12*s,-10),c+Vector2(22*s,0),c+Vector2(12*s,10)]),hue,3.2,true)
+            draw_line(c+Vector2(5,-16),c+Vector2(-5,16),hue,3.,true)
+        "archive":
+            for i in 3:
+                var dx=-12.+i*12.
+                draw_line(c+Vector2(dx,-7),c+Vector2(dx,11),hue,4.,true)
+            draw_polyline(PackedVector2Array([c+Vector2(-21,-10),c+Vector2(0,-20),c+Vector2(21,-10),c+Vector2(-21,-10)]),hue,2.6,true)
+            draw_line(c+Vector2(-21,16),c+Vector2(21,16),hue,3.,true)
+
+func standing(row):
+    if syncing:return "Считаем места…"
+    if row.count<2:return "Ждём соперников"
+    if row.rank<=0:return "Сыграйте матч"
+    return "Топ %d%%   ·   %d из %d"%[row.top,row.rank,row.count]
+
+func draw_lobby():
+    var w=panel.size.x
+    var x=panel.position.x
+    var y=size.y*.5-218.
+    var a=x+34.
+    var b=x+w-34.
+    var set=CHOICES[book.mode]
+    var accent=Color(set[3])
+    var r=Rect2(x,y,w,600.)
+    box(r.grow(5.),Color("#02121c5a"),32)
+    box(r,Color("#051729ef"),27,Color("#7fa8c365"))
+    if phase=="rank":
+        draw_rank(a,b,y)
+        return
+    if phase=="pilots":
+        label(Vector2(a,y+55),"Кто играет?",38,PAPER,true)
+        label(Vector2(a,y+111),"У каждого игрока свои матчи и рекорды на этом устройстве.",24,PALE)
+        for i in book.PILOTS:
+            var h=y+169.+i*80.
+            var sum_pts=0
+            for id in CHOICES:sum_pts+=int(book.cfg.get_value(book.id_for(i+1,id),"record_m",0))*10
+            var on=i+1==book.player
+            button("pilot_%d"%(i+1),Rect2(a,h,b-a,69),"",on)
+            label(Vector2(a+26,h+34),"Игрок %d"%(i+1),28,INK if on else PAPER,true)
+            label(Vector2(b-137,h+34),"%d очков"%sum_pts,25,INK if on else FOAM,true,true)
+        button("menu",Rect2(b-260,y+501,260,70),"Назад")
+        return
+    label(Vector2(a,y+58),"Выберите игру",39,PAPER,true)
+    if not online:button("pilots",Rect2(b-371,y+27,172,65),"Игрок %d"%book.player)
+    button("rating",Rect2(b-184,y+27,184,65),"Рейтинг")
+    var dx=(b-a+14.)/3.
+    var i=0
+    for id in CHOICES:
+        var data=CHOICES[id]
+        var active=book.mode==id
+        var hue=Color(data[3])
+        var tile=Rect2(a+dx*(i%3),y+119.+floorf(i/3.)*146.,dx-14.,132.)
+        buttons["game_"+id]=tile
+        var lit=active or tile.has_point(cursor)
+        box(tile,Color("#10283b").lerp(hue,.145 if lit else .016),17,Color(hue,1. if active else (.46 if lit else .15)))
+        var p=tile.position
+        emblem(id,p+Vector2(44,47),hue)
+        label(p+Vector2(83,46),data[0],30,hue if active else PAPER,true,false,tile.size.x-98.)
+        label(p+Vector2(22,99),data[1],23,PALE,false,false,tile.size.x-42.)
+        if active:draw_circle(tile.end-Vector2(19,17),4.6,hue)
+        i+=1
+    label(Vector2(a,y+447),set[2],28,PAPER,true,false,w-66.)
+    var ongoing=not book.done() and (book.station>0 or book.deadline>0. or not book.locked.is_empty())
+    var spec="5 раундов   ·   25 секунд   ·   2 попытки"
+    label(Vector2(a,y+509),spec,23,PALE,false,false,w-439.)
+    var bonus="Серия верных ответов" if book.mode in book.TAP else "Редкость ответа"
+    var personal="Рекорд  %d очков"%(book.best*10) if book.best else bonus+"  ·  до 700 м"
+    label(Vector2(a,y+551),personal,24,accent,true,false,w-439.)
+    button("start",Rect2(b-342,y+491,342,80),"Продолжить" if ongoing else "Начать",true,29)
+
+func draw_rank(a,b,y):
+    var scope="Ковчег" if online and not unsynced else "На устройстве"
+    label(Vector2(a,y+56),"Рейтинг",38,PAPER,true)
+    label(Vector2(a+208,y+59),scope,22,PALE)
+    button("return",Rect2(b-178,y+24,178,64),"Назад")
+    var dx=(b-a-14.)*.5
+    button("theme",Rect2(a,y+106,dx,65),CHOICES[book.mode][0],not total_tab,25)
+    button("overall",Rect2(b-dx,y+106,dx,65),"Все игры",total_tab,25)
+    var rows=board.overall if total_tab else board.board
+    var info=board.game if total_tab else board.match
+    label(Vector2(a,y+207),"Сумма рекордов в шести играх" if total_tab else "Личные рекорды в этой игре",23,PALE)
+    if rows.is_empty():
+        label(Vector2((a+b)*.5,y+328),"Здесь появятся первые результаты",32,PAPER,true,true)
+        label(Vector2((a+b)*.5,y+387),"Завершите все пять раундов, чтобы попасть в рейтинг.",24,PALE,false,true)
+    for i in mini(5,rows.size()):
+        var row=rows[i]
+        var p=Vector2(a,y+255.+i*50.)
+        if row.mine:box(Rect2(p-Vector2(0,22),Vector2(b-a,46)),Color("#19736e68"),9)
+        var shade=FOAM if row.mine else PAPER
+        label(p+Vector2(32,0),str(int(row.rank)),25,AMBER if row.rank==1 else PALE,true,true)
+        label(p+Vector2(83,0),row.name+("   ·   вы" if row.mine else ""),25,shade,true,false,b-a-320.)
+        label(Vector2(b-101,p.y),"%d очков"%row.score,24,shade,true,true)
+    var caption="За все игры" if total_tab else ("За матч" if prior_phase=="result" and book.done() else "По рекорду")
+    label(Vector2(a,y+541),caption+"    ·    "+standing(info),26,FOAM,true,false,b-a-230.)
+    if online:
+        button("update",Rect2(b-200,y+508,200,65),"Повторить" if unsynced else "Обновить")
+    else:label(Vector2(b-106,y+541),"Игрок %d"%book.player,25,PALE,true,true)
+
+func draw_finish(col):
+    var y=panel.end.y-457.
+    var a=panel.position.x+32.
+    var b=panel.end.x-32.
+    var run=book.record
+    var width=panel.size.x
+    var scope="Ковчег" if online and not unsynced else "На устройстве"
+    box(Rect2(panel.position.x,y,width,457.),Color("#06192bf9"),26,Color("#6596ae9b"))
+    label(Vector2(a,y+46),CHOICES[book.mode][0].to_upper()+"   /   ИТОГИ МАТЧА",23,FOAM,true)
+    label(Vector2(b-115,y+46),scope,22,PALE,false,true)
+    label(Vector2(a,y+107),"%d очков     ·     %d м     ·     %d из 5"%[book.metres*10,book.metres,book.solved],41,PAPER,true,false,width-66.)
+    var tail="Время вышло" if run.status=="timeout" else "Без очков"
+    if run.gain>0:tail=run.word+"   ·   +%d м"%run.gain
+    elif book.mode!="orbit":tail="Подходят   ·   "+run.examples
+    label(Vector2(a,y+164),"Раунд 5   /   "+tail,24,col,true,false,width-66.)
+    var dx=(b-a+14.)*.5
+    for i in 2:
+        var p=Vector2(a+i*dx,y+206.)
+        box(Rect2(p,Vector2(dx-14.,112)),Color("#113249"),16)
+        var info=board.match if i==0 else board.game
+        var caption="Этот матч" if i==0 else "Все игры"
+        label(p+Vector2(20,31),caption+"   ·   %d очков"%info.score,23,PALE,false,false,dx-54.)
+        label(p+Vector2(20,76),standing(info),30,FOAM if i==0 else AMBER,true,false,dx-54.)
+    var step=(b-a+14.)/3.
+    for i in 3:button(["menu","rating","retry"][i],Rect2(a+i*step,y+349,step-14.,75),["Выбор игры","Рейтинг","Ещё матч"][i],i==2,26)

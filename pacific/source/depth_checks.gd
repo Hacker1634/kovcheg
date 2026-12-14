@@ -10,47 +10,99 @@ func expect(value,context):
 func _initialize():
     var b=Book.new(true)
     var count=0
-    var prev=0.
-    var wrong="неизвестноеслово"
-    expect(b.find_answer("  КИТ! ")[0]=="Кит","punctuation")
-    expect(b.find_answer("ДЕЛЬФИНЫ")[0]=="Дельфин","aliases")
-    expect(b.find_answer("дельфни")[0]=="Дельфин","transposition")
-    expect(b.find_answer("ltkmaBy")[0]=="Дельфин","keyboard")
-    expect(not b.find_answer(wrong),"unknown")
+    expect(b.exact("  КИТ! ")[0]=="Кит","punctuation")
+    expect(b.exact("ДЕЛЬФИНЫ")[0]=="Дельфин","aliases")
+    expect(b.exact("дельфни")==null and b.candidate("дельфни")[0]=="Дельфин","transposition")
+    expect(b.candidate("ltkmaBy")[0]=="Дельфин","keyboard")
+    expect(b.candidate("скат")==null,"avoid short false positive")
+    expect(Book.reward(20)==12 and Book.reward(60)==98 and Book.reward(100)==700,"distance")
     var name="user://depth-check-%d.cfg"%Time.get_ticks_usec()
     var disk=Book.new(true,name)
-    disk.log_word(wrong)
-    disk.accept(disk.find_answer("Кит"))
+    disk.start()
+    var until=disk.deadline
+    disk=Book.new(true,name)
+    disk.start()
+    expect(absf(disk.deadline-until)<.01,"reopen cannot reset timer")
+    expect(disk.commit("дельфни") and not disk.commit("Кит"),"single attempt")
+    disk.suggest("Дельфин",20,"Словарь")
     disk.sound=false
     disk.save()
     var resume=Book.new(true,name)
-    expect(resume.found.size()==1 and resume.points>0 and not resume.sound,"resume")
-    expect(resume.unknown[resume.question().id].has(wrong),"saved candidate")
-    expect(not resume.accept(resume.find_answer("киты")),"saved duplicate")
-    resume.advance()
+    expect(resume.locked=="дельфни" and not resume.sound and resume.correction.word=="Дельфин","resume correction")
+    expect(not resume.commit("Кит"),"no retry after reopen")
+    resume.settle("ok","Дельфин",20)
+    expect(not resume.settle("ok","Дельфин",20),"no doubled awards")
     resume=Book.new(true,name)
-    expect(resume.station==1 and resume.solved==1 and resume.found.is_empty(),"advance and reopen")
+    expect(resume.station==1 and resume.solved==1 and resume.metres==12,"restore result")
+    resume.start()
+    resume.deadline=1.
+    expect(not resume.commit("Тихий") and resume.record.status=="timeout" and resume.station==2 and resume.metres==12,"deadline")
+    resume.start()
+    resume.commit("проверить")
+    resume=Book.new(true,name)
+    expect(resume.locked=="проверить" and not resume.commit("новый ответ"),"retry only submitted text")
+    resume.settle("miss")
+    expect(resume.metres==12 and resume.attempt==2 and resume.station==2,"wrong answer gives another try")
+    var left=resume.remaining()
+    resume=Book.new(true,name)
+    expect(resume.remaining()<=left+.05 and resume.attempt==2,"clock shared across attempts")
+    resume.commit("повтор")
+    resume.settle("miss")
+    expect(resume.station==3 and resume.metres==12,"second miss advances")
+    resume.start()
+    resume.commit("ошибка")
+    resume.settle("miss")
+    var target=resume.question().answers[0]
+    resume.commit(target[0])
+    resume.settle("ok",target[0],target[1])
+    expect(resume.station==4 and resume.solved==2,"can earn on second try")
     DirAccess.remove_absolute(ProjectSettings.globalize_path(name))
-    while not b.done():
+    var all=[]
+    for mode in b.modes:
+        for id in b.modes[mode]:
+            expect(id not in all and b.lookup.has(id),"unique station "+id)
+            all.append(id)
+    expect(all.size()==90,"full set")
+    b.questions=b.lookup.values()
+    for station in b.questions.size():
+        b.station=station
+        b.index_words()
         var q=b.question()
-        expect(q.answers.size()>=3,q.id+" minimum answer pool")
-        expect(not b.hint().is_empty(),q.id+" clue")
-        expect(not b.hint().is_empty(),q.id+" second clue")
+        expect(q.answers.size()>=3 and not q.hint.is_empty(),q.id+" clue")
         for row in q.answers:
             for i in row.size():
                 if i==1:continue
                 var word=str(row[i])
-                expect(b.find_answer(word)==row,q.id+" "+word)
+                expect(b.exact(word)==row,q.id+" "+word)
                 count+=1
-        for row in q.answers.slice(0,3):
-            expect(b.accept(row),q.id+" accept")
-            expect(not b.accept(row),q.id+" duplicate")
-        b.advance()
-        expect(b.depth()>prev,q.id+" depth")
-        prev=b.depth()
-    expect(b.solved==b.questions.size() and b.depth()==Book.BOTTOM,"finish")
+    b.select("ocean")
+    b.station=4
+    b.metres=Book.BOTTOM-700
+    b.start()
+    b.commit("ответ")
+    b.settle("ok","ответ",100)
+    expect(b.done() and b.metres==Book.BOTTOM and b.record.gain==700,"exact remaining distance")
+    expect(b.local_rating(true).match.top==0,"no fake opponents")
     var record=b.best
     b.restart()
-    expect(b.best==record and b.points==0 and b.station==0 and not b.done(),"restart")
-    print("DEPTH_CHECK ",b.questions.size()," stations / ",count," words and aliases / ",failures," failures")
+    expect(b.best==record and b.metres==0 and b.station==0 and not b.done(),"restart")
+    b.player=2
+    b.select("lab")
+    for j in 5:
+        b.start()
+        b.commit("тест")
+        b.settle("ok","тест",20)
+        expect(b.record.rank==Book.COMBO[j],"combo")
+    expect(b.local_rating(true).game.top==100,"two distinct local players")
+    b.player=1
+    b.select("ocean")
+    expect(b.local_rating(false).game.top==50,"winner")
+    for id in b.modes:
+        b.select(id)
+        for j in 24:
+            b.restart()
+            var seen={}
+            for k in b.order:seen[k]=true
+            expect(b.order.size()==5 and seen.size()==5,"five distinct")
+    print("DEPTH_CHECK ",all.size()," stations / ",count," submitted variants / ",failures," failures")
     quit(1 if failures>0 else 0)

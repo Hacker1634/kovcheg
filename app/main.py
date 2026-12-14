@@ -19,6 +19,8 @@ from app.api import arcade as arcade_api
 from app.api import battlepass as battlepass_api
 from app.api import chat as chat_api
 from app.api import content as content_api
+from app.api import depth as depth_api
+from app.api import depth_rank as depth_rank_api
 from app.api import courier as courier_api
 from app.api import arena as arena_api
 from app.api import kovzone as kovzone_api
@@ -116,6 +118,8 @@ app.include_router(wheel_api.router)
 app.include_router(shop_api.router)
 app.include_router(market_api.router)
 app.include_router(content_api.router)
+app.include_router(depth_api.router)
+app.include_router(depth_rank_api.router)
 app.include_router(arcade_api.router)
 app.include_router(courier_api.router)
 app.include_router(arena_api.router)

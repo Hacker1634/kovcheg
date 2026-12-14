@@ -1,6 +1,7 @@
 """Synthesize original Depth audio assets. Python 3 + ffmpeg with libvorbis.
 
-Run python depth_audio.py [path-to-ffmpeg]. No input recordings are needed.
+Run python depth_audio.py [path-to-ffmpeg], or --plunge for only the descent.
+No input recordings are needed.
 Circular oscillators, noise, and reflection paths share a 32-second period.
 """
 from array import array
@@ -42,6 +43,71 @@ def cue(name, notes):
     with wave.open(str(ART/("dive_"+name+".wav")),"wb") as stream:
         stream.setparams((1,2,RATE,0,"NONE","not compressed"))
         stream.writeframes(pcm(track,.64))
+
+
+def plunge():
+    """Three seconds of water passing the dome, speed-scaled by the player."""
+    rng = Random(57261)
+    count = 3*RATE
+    speed = [sin(pi*i/(count-1))**2 for i in range(count)]
+    dry = [0.]*count
+
+    # The low vibration of the hull and the pump harmonics share a ramp.
+    # Keep a presence above 150 Hz for phones without bass reproduction.
+    phase = 0.
+    for i, v in enumerate(speed):
+        t = i/RATE
+        phase += tau*(48.5+33.7*v+1.6*sin(3.1*t))/RATE
+        dry[i] = v**.61*(.082*sin(phase)+.051*sin(phase*2+.38*sin(7*t))
+                        +.031*sin(phase*3+.92*cos(4.5*t)))
+
+    # Three bands of turbulence. The upper band opens up during acceleration,
+    # then recedes well before the last bubbles, leaving a soft braking tail.
+    for lo,hi,gain in ((95,193,.63),(232,523,.38),(407,1080,.19)):
+        a = b = c = 0.
+        for i,v in enumerate(speed):
+            t = i/RATE
+            cutoff = lo+(hi-lo)*v*(.92+.08*cos(9.6*t))
+            k = 1-exp(-tau*cutoff/RATE)
+            a += k*(rng.uniform(-1,1)-a)
+            b += k*(a-b)
+            c += (.52*k)*(b-c)
+            ripple = .94+.11*sin(8*t+lo)+.069*cos(17*t-hi)
+            dry[i] += (b-c)*sqrt(RATE/cutoff)*gain*ripple*v**(.5+hi/1750)
+
+    # Air is released in uneven clusters. Smaller cavities rise in pitch
+    # and decay faster. A few larger ones pass close to the glass.
+    for at,freq,amount,level in ((.09,276,6,.22),(.43,427,9,.16),(.74,337,10,.21),
+                                 (1.07,671,14,.14),(1.33,361,12,.18),(1.8,486,9,.17),
+                                 (2.1,263,7,.21),(2.41,529,5,.11),(2.65,345,2,.073)):
+        for j in range(amount):
+            start = round(RATE*(at+rng.uniform(.012,.33)*j/amount))
+            f = freq*(rng.uniform(.8,1.14) if not j else rng.uniform(.73,2.1))
+            amp = level*(1+1.24*speed[start])*(1 if not j else rng.uniform(.25,.78))
+            decay = rng.uniform(.025,.051)*sqrt(395/f)
+            rise = rng.uniform(.18,.46)
+            for k in range(min(count-start,round(6*decay*RATE))):
+                t = k/RATE
+                phase = tau*f*(t+rise*(t+decay*(exp(-t/decay)-1)))
+                env = (1-exp(-t/.004))**2*exp(-t/decay)
+                dry[start+k] += amp*env*(sin(phase)+.097*sin(2.02*phase))
+
+    # Damped, non-periodic reflections suggest a larger space in mono.
+    mix = dry.copy()
+    for lag,gain,hz in ((.031,.22,1100),(.068,-.16,890),(.127,.14,720),
+                        (.213,.13,560),(.297,-.091,430),(.421,.061,380)):
+        lp = 0.
+        delay = round(lag*RATE)
+        k = 1-exp(-tau*hz/RATE)
+        for i in range(delay,count):
+            lp += k*(dry[i-delay]-lp)
+            mix[i] += gain*lp
+    for i in range(round(.32*RATE)):
+        fade = sin(pi*.5*i/(.32*RATE))**2
+        mix[-1-i] *= fade
+    with wave.open(str(ART/"dive_plunge.wav"),"wb") as stream:
+        stream.setparams((1,2,RATE,0,"NONE","not compressed"))
+        stream.writeframes(pcm(mix,.78))
 
 
 def ocean():
@@ -123,6 +189,9 @@ def ocean():
 
 if __name__ == "__main__":
     ART.mkdir(exist_ok=True,parents=True)
+    plunge()
+    if sys.argv[1:] == ["--plunge"]:
+        sys.exit(0)
     cue("ok",[(0,523.25,.78,0),(.09,783.99,.84,0),(.166,1046.5,.37,0)])
     cue("retry",[(0,329.63,.93,.13),(.136,246.94,.76,.14)])
     encoder = sys.argv[1] if len(sys.argv)>1 else "ffmpeg"

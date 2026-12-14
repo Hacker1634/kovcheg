@@ -13,15 +13,63 @@ on the device. Returning to the games shelf releases the iframe.
 
 In free roam, walk into the seed bank on the lower deck of the Ark, or press
 P / Глубина to reach the hatch. Walk forward into the bathyscaphe and use
-E / Запустить исследование. The expedition accepts up to three different
-answers per station. Open the in-game keyboard for touch input. One recognized
-answer unlocks the descent. Use Esc or the close icon to disembark, and P
-to return to the street. During a match, both shortcuts are disabled.
+E / Запустить исследование. Choose a game and play five rounds. Each round allows
+25 seconds and up to two attempts on the same clock. A correct answer earns
+a dive of 12 to 700 metres, each worth ten points. In Ocean, Atlas and Cipher,
+rarity determines the distance. Orbit, Lab and Archive reward a streak.
+For Orbit, repeat the flashes. In Lab, select the right sample. In Archive,
+reassemble the name. Use Esc to return to the ship and P to reach the street.
+Both shortcuts are disabled during a battle.
 
-The question bank and its scoring notes are in game/depth. Saves and words
-explicitly marked for the log stay in user://depth.cfg. To rebuild the new
-content from the repository root, use Blender for the two model scripts,
-Python 3 for the generators, and ffmpeg with Vorbis for audio.
+The catalogue and scoring notes are in game/depth. Each local player has
+separate saved matches and bests in user://depth.cfg. Old long expeditions
+stay in the original log section outside the new competition.
+In a signed-in Mini App, /api/depth/rank recalculates a completed match
+from five stations and their accepted terms. The server stores one best per
+account and mode. Compare a match to other players’ records in this game,
+and compare the sum of all personal records for the overall table. Ties
+share a rank. The top percentage requires at least two players. New answers
+must still have a positive verdict in the same worker's cache to count in
+shared rankings. The client controls the clock and taps, so these standings
+are intended for casual play.
+
+### Optional answer judge
+
+Only unknown terms on open questions go to /api/depth/judge. Online checks
+pause the timer. Corrections require confirmation. Known terms, numerical
+puzzles and tap games do not incur any model calls.
+
+Set DEPTH_API_KEY in the server environment to enable OpenRouter. Keep this
+key outside the repository and application builds. DEPTH_API_MODEL defaults
+to google/gemini-2.5-flash-lite. A check uses a single question and term,
+with at most 64 output tokens. DEPTH_API_DAILY_LIMIT defaults to 150 calls
+per worker per UTC day. Restarting a worker resets its counters and cache.
+For a hard cost ceiling, set a spending limit on the provider key.
+
+Alternatively, set DEPTH_OLLAMA_MODEL without DEPTH_API_KEY for local inference.
+DEPTH_OLLAMA_URL defaults to http://127.0.0.1:11434 and must be reachable
+from the API process. In Docker, supply a private service address. Keep the
+model service private. If the service is unavailable, the player can check
+the same term again or spend an attempt.
+
+For development on a trusted PC, run the following command from the repo root
+after selecting a provider as above. This optional loopback service supports
+the local web preview at http://127.0.0.1:8012 and the native test builds.
+It does not expose a game account, wallet or the general assistant.
+
+```sh
+python -m uvicorn app.depth_preview:app --host 127.0.0.1 --port 8013 --no-proxy-headers --no-access-log
+```
+
+Android test builds can connect over an authorized USB development connection
+with `adb reverse tcp:8013 tcp:8013`. To disconnect, run
+`adb reverse --remove tcp:8013`. Without the PC bridge, local answers and
+spelling suggestions still work. Do not publish the bridge as a public route.
+
+### Rebuild
+
+From the repository root, use Blender for the two model scripts, Python 3 for
+the generators, and ffmpeg with Vorbis for audio.
 
 ```sh
 blender -b --factory-startup -P pacific/source/ark_garden.py

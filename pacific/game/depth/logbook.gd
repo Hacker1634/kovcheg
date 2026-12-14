@@ -1,72 +1,136 @@
 extends RefCounted
-## Each station owns its aliases. No typed text leaves the installation.
+## Each local pilot keeps an independent hand, deadline and personal best per game.
 const LATIN="qwertyuiop[]asdfghjkl;'zxcvbnm,."
 const RUS="йцукенгшщзхъфывапролджэячсмитьбю"
-const BOTTOM=10920.
+const BOTTOM=3500
+const LIMIT=25
+const ROUNDS=5
+const PILOTS=4
+const COMBO=[50,65,78,89,100]
+const EXACT=["clock","code","cables","prime","mirror","battery","museum","roman","alphabet"]
+const TAP=["orbit","lab","archive"]
 var path="user://depth.cfg"
 var cfg=ConfigFile.new()
 var questions=[]
 var station=0
-var points=0
+var metres=0
 var best=0
-var found=[]
-var unknown={}
+var record={}
+var locked=""
+var correction={}
+var deadline=0.
+var sound=true
+var solved=0
+var order=[]
 var dictionary={}
 var compact={}
 var forms={}
 var phrases={}
 var punctuation=RegEx.new()
-var sound=true
-var tips=0
-var solved=0
-var order=[]
+var deadline_ticks=0
+var lookup={}
+var modes={}
+var mode="ocean"
+var player=1
+var rounds=[]
+var attempt=1
+var time_bank=0.
+var streak=0
+var draw_seed=0
+var cycle=[]
+var section=""
+var rejected=""
+var prior_best=0
 
 func _init(test=false,save_path=""):
     if test:path=save_path
     punctuation.compile("[^а-яa-z0-9ієїґў]+")
-    questions=JSON.parse_string(FileAccess.get_file_as_string("res://depth/catalog.json")).questions
+    for q in JSON.parse_string(FileAccess.get_file_as_string("res://depth/catalog.json")).questions:
+        lookup[q.id]=q
+    modes=JSON.parse_string(FileAccess.get_file_as_string("res://depth/modes.json"))
     if not path.is_empty():cfg.load(path)
-    best=int(cfg.get_value("log","best",0))
+    # Keep the original expedition intact, separate from the new five-round records.
     sound=cfg.get_value("log","sound",true)
-    unknown=cfg.get_value("log","pending",{})
-    var lookup={}
-    for q in questions:lookup[q.id]=q
-    order.assign(cfg.get_value("log","order",[]))
-    if order.size()!=questions.size() or not order.all(func(k):return lookup.has(k)):
-        for q in questions:
-            if not order.has(q.id):order.append(q.id)
-        order=order.filter(func(k):return lookup.has(k))
+    player=clampi(int(cfg.get_value("log","pilot",1)),1,PILOTS)
+    select(cfg.get_value("log","game","ocean"))
+
+func id_for(p,game):
+    return "dive_%d_%s"%[p,game]
+
+func select(id):
+    mode=id if modes.has(id) else "ocean"
+    section=id_for(player,mode)
+    best=int(cfg.get_value(section,"record_m",0))
+    prior_best=int(cfg.get_value(section,"previous",best))
+    order=cfg.get_value(section,"order",[])
+    cycle=cfg.get_value(section,"pool",[])
+    if order.size()!=ROUNDS or not order.all(func(k):return k in modes[mode]):
+        deal()
+        return
     questions=order.map(func(k):return lookup[k])
-    station=clampi(int(cfg.get_value("log","station",0)),0,questions.size())
-    solved=clampi(int(cfg.get_value("log","solved",0)),0,station)
-    points=maxi(0,int(cfg.get_value("log","points",0)))
-    tips=clampi(int(cfg.get_value("log","tips",0)),0,2)
-    if not done():
-        for word in cfg.get_value("log","words",[]):
-            for entry in question().answers:
-                if word==entry[0]:found.append(entry)
+    station=clampi(int(cfg.get_value(section,"station",0)),0,ROUNDS)
+    solved=clampi(int(cfg.get_value(section,"solved",0)),0,station)
+    streak=clampi(int(cfg.get_value(section,"streak",0)),0,solved)
+    metres=clampi(int(cfg.get_value(section,"metres",0)),0,BOTTOM)
+    record=cfg.get_value(section,"result",{})
+    deadline=float(cfg.get_value(section,"deadline",0.))
+    locked=cfg.get_value(section,"sent","")
+    correction=cfg.get_value(section,"correction",{})
+    attempt=int(cfg.get_value(section,"attempt",1))
+    time_bank=float(cfg.get_value(section,"time",0.))
+    draw_seed=int(cfg.get_value(section,"seed",0))
+    rounds=cfg.get_value(section,"rounds",[])
+    rejected=cfg.get_value(section,"rejected","")
+    deadline_ticks=Time.get_ticks_msec()+int(1000.*clampf(deadline-Time.get_unix_time_from_system(),0.,LIMIT))
     index_words()
 
 func save():
-    if path.is_empty():return
-    for pair in [["station",station],["order",order],["best",best],["points",points],["solved",solved],["words",found.map(func(row):return row[0])],["sound",sound],["pending",unknown],["tips",tips]]:
-        cfg.set_value("log",pair[0],pair[1])
-    cfg.save(path)
+    cfg.set_value("log","sound",sound)
+    cfg.set_value("log","pilot",player)
+    cfg.set_value("log","game",mode)
+    if done():cfg.set_value(section,"played",true)
+    for pair in [["station",station],["order",order],["metres",metres],["record_m",best],
+            ["solved",solved],["result",record],["deadline",deadline],["attempt",attempt],
+            ["time",time_bank],["rounds",rounds],["seed",draw_seed],["streak",streak],
+            ["pool",cycle],["previous",prior_best],["rejected",rejected],["sent",locked],["correction",correction]]:
+        cfg.set_value(section,pair[0],pair[1])
+    if not path.is_empty():cfg.save(path)
 
-func restart():
-    var rng=RandomNumberGenerator.new()
-    for i in range(order.size()-1,0,-1):
-        var j=rng.randi_range(0,i)
-        var first=order[i]
-        order[i]=order[j]
-        order[j]=first
-    var lookup={}
-    for q in questions:lookup[q.id]=q
+func deal():
+    var first=not cfg.has_section_key(section,"order")
+    order=[]
+    cycle=cycle.filter(func(k):return k in modes[mode])
+    while order.size()<ROUNDS:
+        if cycle.is_empty():
+            cycle=modes[mode].duplicate()
+            cycle.shuffle()
+            if first and mode=="ocean":
+                for id in ["water_world","whale_song"]:
+                    cycle.erase(id)
+                    cycle.push_front(id)
+        var id=cycle.pop_front()
+        if id in order:cycle.append(id)
+        else:order.append(id)
     questions=order.map(func(k):return lookup[k])
     station=0
     solved=0
-    points=0
-    next_question()
+    metres=0
+    prior_best=best
+    record={}
+    locked=""
+    correction={}
+    rejected=""
+    attempt=1
+    time_bank=0.
+    deadline=0.
+    draw_seed=randi()
+    rounds=[]
+    streak=0
+    index_words()
+
+func restart():
+    deal()
+    save()
 
 func done():
     return station>=questions.size()
@@ -74,20 +138,113 @@ func done():
 func question():
     return questions[station]
 
-func depth():
-    return roundf(BOTTOM*pow(float(station)/questions.size(),1.72))
+func start():
+    if done() or deadline>0. or not locked.is_empty():return
+    record={}
+    attempt=1
+    rejected=""
+    time_bank=LIMIT
+    resume_clock()
 
-func advance():
-    if done():return
-    if found.size()>0:solved+=1
+func resume_clock():
+    deadline=Time.get_unix_time_from_system()+time_bank
+    deadline_ticks=Time.get_ticks_msec()+int(1000*time_bank)
+    save()
+
+func remaining():
+    if deadline<=0.:return 0.
+    return clampf(minf(deadline-Time.get_unix_time_from_system(),(deadline_ticks-Time.get_ticks_msec())*.001),0.,LIMIT)
+
+func commit(word:String):
+    if done() or not locked.is_empty() or deadline<=0.:return false
+    time_bank=remaining()
+    if time_bank<=0.:
+        settle("timeout")
+        return false
+    if normalize(word).is_empty() and not (mode in TAP and word=="!"):return false
+    locked=word.strip_edges().left(64)
+    deadline=0.
+    save()
+    return true
+
+static func reward(rank:int):
+    return roundi(12.+688.*pow(clampf((rank-20.)/80.,0.,1.),3.))
+
+func suggest(word:String,rank:int,source:String):
+    if done() or locked.is_empty() or not correction.is_empty():return
+    correction={"word":word,"rank":rank,"source":source}
+    save()
+
+func settle(status:String,word="",rank=0,source=""):
+    if done() or not record.is_empty():return false
+    if status=="timeout":
+        if deadline<=0. or remaining()>0.:return false
+    elif locked.is_empty():return false
+    if status in ["miss","declined","unavailable"] and attempt==1 and time_bank>.0:
+        rejected=locked
+        locked=""
+        correction={}
+        attempt=2
+        resume_clock()
+        return true
+    var gain=0
+    if status=="ok":
+        if word.is_empty() or rank<20 or rank>100:return false
+        streak+=1
+        if mode in TAP:
+            rank=COMBO[streak-1]
+            source="Серия ×%d"%streak
+        gain=reward(rank)
+        solved+=1
+        metres+=gain
+    else:streak=0
+    var examples=question().answers.slice(0,3).map(func(entry):return entry[0])
+    rounds.append({"station":question().id,"word":word if status=="ok" else ""})
+    record={"status":status,"gain":gain,"word":word if status=="ok" else locked,"source":source,
+            "rank":rank,"examples":"   /   ".join(examples)}
+    deadline=0.
+    locked=""
+    correction={}
     station+=1
-    next_question()
-
-func next_question():
-    tips=0
-    found.clear()
+    if done():best=maxi(best,metres)
     index_words()
     save()
+    return true
+
+func local_table(total=false):
+    var entries=[]
+    for p in range(1,PILOTS+1):
+        var score=0
+        var played=false
+        for id in modes:
+            if not total and id!=mode:continue
+            var s=id_for(p,id)
+            if int(cfg.get_value(s,"station",0))==ROUNDS or int(cfg.get_value(s,"record_m",0))>0 or cfg.get_value(s,"played",false):
+                score+=int(cfg.get_value(s,"record_m",0))*10
+                played=true
+        if played:entries.append({"name":"Игрок %d"%p,"score":score,"mine":p==player})
+    entries.sort_custom(func(a,b):return a.score>b.score)
+    for i in entries.size():
+        entries[i].rank=entries[i-1].rank if i>0 and entries[i-1].score==entries[i].score else i+1
+    return entries
+
+func stats(entries,current=false):
+    var score=-1
+    for row in entries:
+        if row.mine:score=row.score
+    if current and done():score=metres*10
+    var place=0
+    if score>=0:
+        place=1
+        for row in entries:
+            if not row.mine and row.score>score:place+=1
+    var n=entries.size()
+    return {"score":maxi(0,score),"rank":place,"count":n,"top":ceili(100.*place/n) if n>1 else 0}
+
+func local_rating(current=false):
+    var a=local_table()
+    var b=local_table(true)
+    return {"board":a,"overall":b,"match":stats(a,current),"game":stats(b)}
 
 func normalize(word:String):
     return punctuation.sub(word.to_lower().replace("ё","е")," ",true).strip_edges()
@@ -153,11 +310,15 @@ func near(a:String,b:String):
     if n>m:return a.substr(i+1)==b.substr(i)
     return a.substr(i+1)==b.substr(i+1) or (i+1<n and a[i]==b[i+1] and a[i+1]==b[i] and a.substr(i+2)==b.substr(i+2))
 
-func find_answer(word:String):
+func exact(word:String):
     var key=normalize(word)
     if key.is_empty():return null
     if dictionary.has(key):return dictionary[key]
-    if key.is_valid_int():return compact.get(key)
+    return compact.get(key.replace(" ",""))
+
+func candidate(word:String):
+    var key=normalize(word)
+    if key.is_empty() or key.is_valid_int() or question().id in EXACT:return null
     var other=flip(word) if word.length()>=3 else key
     if dictionary.has(other):return dictionary[other]
     var matches=[]
@@ -184,36 +345,3 @@ func find_answer(word:String):
         if result!=null and dictionary[alias]!=result:return null
         result=dictionary[alias]
     return result
-
-func log_word(word:String):
-    var key=normalize(word)
-    if key.is_empty():return
-    var id=question().id
-    if not unknown.has(id):unknown[id]=[]
-    if key not in unknown[id] and unknown[id].size()<32:unknown[id].append(key.left(64))
-    save()
-
-func score(row):
-    return int(row[1])
-
-func accept(row):
-    if not row or found.has(row) or found.size()>=3:return false
-    found.append(row)
-    points+=score(row)
-    best=maxi(best,points)
-    save()
-    return true
-
-func hint():
-    if tips==0:
-        tips=1
-        save()
-        return question().hint
-    tips=2
-    save()
-    for row in question().answers:
-        if row not in found:
-            var word=str(row[0])
-            if word.length()<3:return "Один из вариантов   ·   "+word
-            return "Подсказка   ·   "+word.left(1)+" "+"•".repeat(word.length()-2)+" "+word.right(1)
-    return question().hint

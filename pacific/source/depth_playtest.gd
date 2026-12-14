@@ -68,21 +68,31 @@ func run():
         quit(1)
         return
     expect(not game.hud.visible and not hero.visible and d.ocean.cam.current,"isolation")
+    await click("start")
     await click("keys")
-    for letter in "дельфин":await click(letter)
-    expect(d.field.text=="дельфин","letters")
+    for letter in "дельфни":await click(letter)
+    expect(d.field.text=="дельфни","letters")
     await click("send")
-    expect(d.book.found.size()==1 and d.book.points>0,"submit")
-    await click("keys")
-    for letter in "дельфины":await click(letter)
-    await click("send")
-    expect(d.book.found.size()==1,"duplicate")
-    await click("keys")
-    await click("skip")
-    expect(d.book.station==1,"deeper")
-    await click("skip")
+    expect(d.phase=="confirm" and not d.field.visible,"typo")
+    await click("approve")
+    expect(d.phase=="plunge" and d.book.metres==12,"single answer")
+    d.submit()
+    expect(d.book.metres==12 and d.book.station==1,"no second submit")
+    var prev=0.
+    var start_y=d.ocean.cam.position.y
+    for i in 390:
+        if d.phase=="result":break
+        await RenderingServer.frame_post_draw
+        var distance=d.ocean.displayed_depth()
+        expect(distance>=prev,"depth monotonic")
+        prev=distance
+    expect(d.phase=="result" and d.ocean.cam.position.y<start_y-8.,"real descent")
+    d.elapsed=1.
     await click("next")
-    expect(d.book.station==2 and d.book.solved==1,"pass")
+    d.book.deadline=1.
+    await RenderingServer.frame_post_draw
+    await RenderingServer.frame_post_draw
+    expect(d.book.station==2 and d.book.solved==1 and d.book.metres==12,"timeout")
     await click("exit")
     expect(world.dive==null and game.hud.visible and hero.visible and world.cam.current,"disembark")
     await key(KEY_E,101)
@@ -91,10 +101,13 @@ func run():
     if not d:
         quit(1)
         return
+    await key(KEY_ENTER)
     for ch in "rbn":await key(ch.to_upper().unicode_at(0),ch.unicode_at(0))
     expect(d.field.text=="rbn","hardware input")
     await key(KEY_ENTER)
-    expect(d.book.found.size()==1,"hardware submit")
+    expect(d.phase=="confirm","keyboard layout")
+    await click("approve")
+    expect(d.phase=="plunge" and d.book.solved==1,"hardware submit")
     await key(KEY_ESCAPE)
     expect(not world.dive and (world.quality_menu==null or not world.quality_menu.opened),"close")
     await key(KEY_P)
