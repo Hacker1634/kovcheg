@@ -2,13 +2,10 @@ extends RefCounted
 ## Each local pilot keeps an independent hand, deadline and personal best per game.
 const LATIN="qwertyuiop[]asdfghjkl;'zxcvbnm,."
 const RUS="йцукенгшщзхъфывапролджэячсмитьбю"
-const BOTTOM=3500
+const BOTTOM=7000
 const LIMIT=25
-const ROUNDS=5
+const ROUNDS=10
 const PILOTS=4
-const COMBO=[50,65,78,89,100]
-const EXACT=["clock","code","cables","prime","mirror","battery","museum","roman","alphabet"]
-const TAP=["orbit","lab","archive"]
 var path="user://depth.cfg"
 var cfg=ConfigFile.new()
 var questions=[]
@@ -35,8 +32,7 @@ var player=1
 var rounds=[]
 var attempt=1
 var time_bank=0.
-var streak=0
-var draw_seed=0
+var recap=[]
 var cycle=[]
 var section=""
 var rejected=""
@@ -49,13 +45,13 @@ func _init(test=false,save_path=""):
         lookup[q.id]=q
     modes=JSON.parse_string(FileAccess.get_file_as_string("res://depth/modes.json"))
     if not path.is_empty():cfg.load(path)
-    # Keep the original expedition intact, separate from the new five-round records.
+    # Previous formats stay untouched. Ten-question matches use separate records.
     sound=cfg.get_value("log","sound",true)
     player=clampi(int(cfg.get_value("log","pilot",1)),1,PILOTS)
-    select(cfg.get_value("log","game","ocean"))
+    select(cfg.get_value("log","theme10","mix"))
 
 func id_for(p,game):
-    return "dive_%d_%s"%[p,game]
+    return "ten_%d_%s"%[p,game]
 
 func select(id):
     mode=id if modes.has(id) else "ocean"
@@ -70,7 +66,7 @@ func select(id):
     questions=order.map(func(k):return lookup[k])
     station=clampi(int(cfg.get_value(section,"station",0)),0,ROUNDS)
     solved=clampi(int(cfg.get_value(section,"solved",0)),0,station)
-    streak=clampi(int(cfg.get_value(section,"streak",0)),0,solved)
+    recap=cfg.get_value(section,"recap",[])
     metres=clampi(int(cfg.get_value(section,"metres",0)),0,BOTTOM)
     record=cfg.get_value(section,"result",{})
     deadline=float(cfg.get_value(section,"deadline",0.))
@@ -78,20 +74,22 @@ func select(id):
     correction=cfg.get_value(section,"correction",{})
     attempt=int(cfg.get_value(section,"attempt",1))
     time_bank=float(cfg.get_value(section,"time",0.))
-    draw_seed=int(cfg.get_value(section,"seed",0))
     rounds=cfg.get_value(section,"rounds",[])
     rejected=cfg.get_value(section,"rejected","")
+    if rounds.size()!=station or recap.size()!=station:
+        deal()
+        return
     deadline_ticks=Time.get_ticks_msec()+int(1000.*clampf(deadline-Time.get_unix_time_from_system(),0.,LIMIT))
     index_words()
 
 func save():
     cfg.set_value("log","sound",sound)
     cfg.set_value("log","pilot",player)
-    cfg.set_value("log","game",mode)
+    cfg.set_value("log","theme10",mode)
     if done():cfg.set_value(section,"played",true)
     for pair in [["station",station],["order",order],["metres",metres],["record_m",best],
             ["solved",solved],["result",record],["deadline",deadline],["attempt",attempt],
-            ["time",time_bank],["rounds",rounds],["seed",draw_seed],["streak",streak],
+            ["time",time_bank],["rounds",rounds],["recap",recap],
             ["pool",cycle],["previous",prior_best],["rejected",rejected],["sent",locked],["correction",correction]]:
         cfg.set_value(section,pair[0],pair[1])
     if not path.is_empty():cfg.save(path)
@@ -99,18 +97,34 @@ func save():
 func deal():
     var first=not cfg.has_section_key(section,"order")
     order=[]
-    cycle=cycle.filter(func(k):return k in modes[mode])
-    while order.size()<ROUNDS:
-        if cycle.is_empty():
-            cycle=modes[mode].duplicate()
-            cycle.shuffle()
-            if first and mode=="ocean":
-                for id in ["water_world","whale_song"]:
-                    cycle.erase(id)
-                    cycle.push_front(id)
-        var id=cycle.pop_front()
-        if id in order:cycle.append(id)
-        else:order.append(id)
+    if mode=="mix":
+        var buckets={}
+        for id in modes.mix:
+            var topic=lookup[id].topic
+            if not buckets.has(topic):buckets[topic]=[]
+            buckets[topic].append(id)
+        for group in buckets.values():
+            var fresh=group.filter(func(k):return k not in cycle)
+            order.append((fresh if not fresh.is_empty() else group).pick_random())
+        order.shuffle()
+        cycle=order.duplicate()
+    else:
+        cycle=cycle.filter(func(k):return k in modes[mode])
+        while order.size()<ROUNDS:
+            if cycle.is_empty():
+                cycle=modes[mode].duplicate()
+                cycle.shuffle()
+                if first and mode=="ocean":
+                    for id in ["water_world","whale_song"]:
+                        cycle.erase(id)
+                        cycle.push_front(id)
+                if first and mode in ["cinema","music","cars","games","sport","animals"]:
+                    var lead=modes[mode].front()
+                    cycle.erase(lead)
+                    cycle.push_front(lead)
+            var id=cycle.pop_front()
+            if id in order:cycle.append(id)
+            else:order.append(id)
     questions=order.map(func(k):return lookup[k])
     station=0
     solved=0
@@ -123,9 +137,8 @@ func deal():
     attempt=1
     time_bank=0.
     deadline=0.
-    draw_seed=randi()
     rounds=[]
-    streak=0
+    recap=[]
     index_words()
 
 func restart():
@@ -161,14 +174,15 @@ func commit(word:String):
     if time_bank<=0.:
         settle("timeout")
         return false
-    if normalize(word).is_empty() and not (mode in TAP and word=="!"):return false
+    if normalize(word).is_empty():return false
     locked=word.strip_edges().left(64)
     deadline=0.
     save()
     return true
 
 static func reward(rank:int):
-    return roundi(12.+688.*pow(clampf((rank-20.)/80.,0.,1.),3.))
+    var step=clampi(rank-20,0,80)
+    return 12+step+floori((608.*step*step+3200.)/6400.)
 
 func suggest(word:String,rank:int,source:String):
     if done() or locked.is_empty() or not correction.is_empty():return
@@ -190,18 +204,22 @@ func settle(status:String,word="",rank=0,source=""):
     var gain=0
     if status=="ok":
         if word.is_empty() or rank<20 or rank>100:return false
-        streak+=1
-        if mode in TAP:
-            rank=COMBO[streak-1]
-            source="Серия ×%d"%streak
         gain=reward(rank)
         solved+=1
         metres+=gain
-    else:streak=0
-    var examples=question().answers.slice(0,3).map(func(entry):return entry[0])
+    var pool=question().answers
+    var frequent=pool[0]
+    var unusual=pool.back()
+    for row in pool:
+        if int(row[1])>=maxi(rank+10,79) and row[0]!=word:
+            unusual=row
+            break
+    if gain>0 and gain>=reward(int(unusual[1])):unusual=frequent
     rounds.append({"station":question().id,"word":word if status=="ok" else ""})
     record={"status":status,"gain":gain,"word":word if status=="ok" else locked,"source":source,
-            "rank":rank,"examples":"   /   ".join(examples)}
+            "rank":rank,"other":unusual[0],"other_rank":int(unusual[1]),"common":frequent[0],
+            "common_rank":int(frequent[1]),"question":question().text,"attempt":attempt}
+    recap.append(record.duplicate())
     deadline=0.
     locked=""
     correction={}
@@ -318,8 +336,11 @@ func exact(word:String):
 
 func candidate(word:String):
     var key=normalize(word)
-    if key.is_empty() or key.is_valid_int() or question().id in EXACT:return null
+    if key.is_empty() or key.is_valid_int():return null
     var other=flip(word) if word.length()>=3 else key
+    # Close numbers or adjacent sequels must not turn into a different title.
+    for ch in key:
+        if ch>="0" and ch<="9":return null
     if dictionary.has(other):return dictionary[other]
     var matches=[]
     for k in [key,other]:

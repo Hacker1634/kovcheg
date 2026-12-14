@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, fog_disabled, depth_draw_never, shadows_disabled;
 uniform sampler2D random_field : repeat_enable, filter_linear;
 uniform float deep;
+uniform float trench_depth=0.0;
 uniform float way;
 uniform float flow;
 uniform float tint_weight;
@@ -73,6 +74,14 @@ void fragment() {
         colors=mix(colors,hue_sun,smoothstep(.72,1.52,exposure)*.89);
         colors+=hue_sun*(.145+.11*deep)*rays;
         sea=mix(sea,colors,tint_weight);
+    }
+    // Deep vents gradually give way to a cold current. Reuse existing wave fields.
+    if (trench_depth > .001) {
+        float cold=smoothstep(.24,.89,trench_depth);
+        vec3 glow_tint=mix(vec3(.91,.18,.06),vec3(.09,.78,.96),cold);
+        float plume=smoothstep(.41,.9,vent)*pool;
+        sea*=1.-trench_depth*.47;
+        sea+=smoothstep(0.,.42,trench_depth)*glow_tint*(plume*.73+.12*rays*pool);
     }
     sea*=1.-.45*smoothstep(.35,.8,length(uv-.5));
     float noise=texture(random_field,(FRAGCOORD.xy+.5)/256.).r-.5;

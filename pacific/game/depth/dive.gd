@@ -9,7 +9,7 @@ const PALE=Color("#bbdfed")
 const AMBER=Color("#ffc96e")
 const ALERT=Color("#ffb694")
 const TINT=Color("#18374bdc")
-const KEY_ROWS=[["йцукенгшщзхъ","фывапролджэ","ячсмитьбюё"],["qwertyuiop","asdfghjkl","zxcvbnm"],["1234567890","-.,':"]]
+const KEY_ROWS=[["йцукенгшщзхъ","фывапролджэ","ячсмитьбюё"],["qwertyuiop","asdfghjkl","zxcvbnm"],["1234567890","-.,':+&!/"]]
 var street
 var book
 var ocean
@@ -36,15 +36,32 @@ var closing=false
 var judge
 var flash=0.
 const CHOICES={
-    "ocean":["Океан","Редкие виды","Назови редкий ответ и погрузись глубже.","#6ef9df"],
-    "atlas":["Атлас","Страны и города","Вспомни необычный ответ о нашей планете.","#77edac"],
-    "orbit":["Орбита","Звёздная память","Запомни вспышки и повтори их по порядку.","#c69bff"],
-    "lab":["Лаборатория","Найди образец","Выбери один подходящий образец из четырёх.","#d3f879"],
-    "cipher":["Шифр","Логика и числа","Подбери код по условию. Чем реже ответ, тем лучше.","#ffc16c"],
-    "archive":["Архив","Собери слово","Нажимай на части слова в правильном порядке.","#ff96af"]
+    "mix":["Микс","Десять тем за матч, от кино до науки и истории.","#60ffe1","ocean"],
+    "cinema":["Кино","Фильмы по деталям сюжета, ролям и режиссёрским приёмам.","#ff9bba","archive"],
+    "music":["Музыка","Исполнители, звучание и истории за пределами хит-парадов.","#c4a4ff","orbit"],
+    "games":["Видеоигры","Вспомни игры по тому, что в них можно делать.","#84caff","orbit"],
+    "cars":["Автомобили","Модели, марки и необычные инженерные решения.","#ffb65c","cipher"],
+    "sport":["Спорт","Клубы, спортсмены и события, которыми запомнились турниры.","#c1f777","lab"],
+    "animals":["Животные","Необычные повадки и способы выживания в дикой природе.","#81eaaf","atlas"],
+    "atlas":["География","Страны, столицы, границы и сложные маршруты.","#72dbff","atlas"],
+    "ocean":["Океан","Обитатели глубин, моря, течения и мореплавание.","#67e2e8","ocean"]
 }
 const RUBY=Color("#ff4857")
-var puzzle=preload("res://depth/challenges.gd").new()
+const ZONES=[[0,"Солнечный риф"],[150,"Сумеречные воды"],[390,"Синий каньон"],
+    [710,"Ночная равнина"],[1100,"Сад медуз"],[1550,"Впадина «Ковчег»"],
+    [2400,"Чёрный разлом"],[3500,"Бездонный колодец"],[5000,"Тихая бездна"],[7000,"Дно океана"]]
+var review_index=0
+
+func zone(depth):
+    var i=0
+    while i+1<ZONES.size() and depth>=ZONES[i+1][0]:i+=1
+    return i
+
+func topic_title(id):
+    if id=="science":return "Наука"
+    if id=="history":return "История"
+    return CHOICES[id][0]
+
 var board={}
 var total_tab=false
 var prior_phase="menu"
@@ -79,12 +96,13 @@ func select_game(id):
     book.save()
     book.select(id)
     book.save()
-    ocean.set_theme_id(book.mode)
-    ocean.move_to(0 if book.done() else book.metres,true)
+    ocean.set_theme_id(CHOICES[book.mode][3])
+    ocean.move_to(0,true)
     refresh_board()
     change("menu")
 
 func show_game():
+    if not book.done():ocean.move_to(book.metres,true)
     if book.done():
         book.restart()
         ocean.move_to(0,true)
@@ -102,35 +120,10 @@ func start_input(again=false):
     field.clear()
     feedback=""
     change("input")
-    if book.mode in book.TAP:
-        if again:puzzle.retry()
-        else:puzzle.prepare(book.mode,book.question(),book.draw_seed+book.station)
-        if book.attempt==2 and not again:
-            if book.mode in ["archive","lab"]:
-                puzzle.blocked=int(book.cfg.get_value(book.section,"blocked",-1))
-                puzzle.used=book.cfg.get_value(book.section,"used",[]).duplicate()
-                puzzle.cursor=puzzle.used.size()
-    else:
-        if not again:
-            layout=2 if book.mode=="cipher" and book.question().id not in ["alphabet","roman","museum"] else 0
-            if book.question().id in ["roman","museum"]:layout=1
-        keyboard=keep_keys if again else false
-        arrange()
-        field.grab_focus()
-
-func pick_answer(key):
-    if phase!="input" or book.mode not in book.TAP:return
-    var word=puzzle.pick(key)
-    if word.is_empty():return
-    if not book.commit(word):
-        if not book.record.is_empty():present()
-        return
-    if word=="!":
-        book.cfg.set_value(book.section,"blocked",puzzle.wrong)
-        book.cfg.set_value(book.section,"used",puzzle.used.duplicate())
-        finish("miss")
-    else:finish("ok",word,50,"Серия")
-
+    if not again:layout=0
+    keyboard=keep_keys if again else (OS.has_feature("android") or OS.has_feature("ios"))
+    arrange()
+    field.grab_focus()
 
 func begin(world):
     street=world
@@ -152,8 +145,8 @@ func begin(world):
     normal.variation_embolden=.13
     ocean=Ocean.new()
     add_child(ocean)
-    ocean.set_theme_id(book.mode)
-    ocean.move_to(0 if book.done() else book.metres,true)
+    ocean.set_theme_id(CHOICES[book.mode][3])
+    ocean.move_to(0,true)
     ocean.sound(book.sound)
     var glass=ColorRect.new()
     glass.name="Glass"
@@ -203,7 +196,7 @@ func arrange():
     panel=Rect2(roundf((size.x-w)*.5),roundf(key_top-h),w,h)
     field.position=panel.position+Vector2(32.,h-109.)
     field.size=Vector2(w-384.,77.)
-    field.visible=phase=="input" and book.mode not in book.TAP
+    field.visible=phase=="input"
     queue_redraw()
 
 func _notification(what):
@@ -227,6 +220,7 @@ func back():
     if keyboard:
         keyboard=false
         arrange()
+    elif phase=="review":change("result")
     elif phase=="rank":change(prior_phase)
     elif phase=="pilots":change("menu")
     elif not closing:
@@ -274,8 +268,8 @@ func handle(e):
 func action(key):
     clicked=.125
     last_key=key
-    if key.begins_with("pick"):
-        pick_answer(key)
+    if key.begins_with("round_") and phase=="review":
+        review_index=int(key.trim_prefix("round_"))
         return
     if key.begins_with("game_"):
         select_game(key.trim_prefix("game_"))
@@ -287,6 +281,12 @@ func action(key):
         select_game(book.mode)
         return
     match key:
+        "review":
+            review_index=0
+            change("review")
+        "review_back":change("result")
+        "review_next":review_index=(review_index+1)%book.ROUNDS
+        "review_prev":review_index=(review_index+book.ROUNDS-1)%book.ROUNDS
         "menu":select_game(book.mode)
         "pilots":change("pilots")
         "rating":
@@ -343,8 +343,12 @@ func action(key):
     queue_redraw()
 
 func submit():
-    if phase!="input" or book.mode in book.TAP or closing:return
+    if phase!="input" or closing:return
     var word=field.text.strip_edges()
+    if not book.rejected.is_empty() and not book.normalize(word).is_empty() and book.normalize(word)==book.normalize(book.rejected):
+        feedback="Этот вариант уже был. Попробуй другой."
+        field.select_all()
+        return
     if not book.commit(word):
         if not book.record.is_empty():present()
         else:feedback="Сначала впишите ответ."
@@ -357,7 +361,7 @@ func submit():
     if proposal:
         book.suggest(proposal[0],int(proposal[1]),"Словарь")
         change("confirm")
-    elif book.mode!="ocean" or book.question().id in ["earth_oceans","russian_seas"] or book.normalize(word).is_valid_int():
+    elif not book.question().get("open",false) or (book.normalize(word).is_valid_int() and book.question().topic not in ["cinema","cars","music","games"]):
         finish("miss")
     else:check_remote()
 
@@ -393,9 +397,6 @@ func finish(status,word="",rank=0,source=""):
     present()
 
 func present():
-    if book.mode in book.TAP and puzzle.kind==book.mode and not puzzle.answer.is_empty():
-        book.record.solution=puzzle.answer
-        book.save()
     if book.done():refresh_board(true)
     field.clear()
     if book.record.gain>0:
@@ -483,13 +484,8 @@ func viewport_marks():
         draw_polyline(PackedVector2Array([start+Vector2(-12,0),start+Vector2(0,7),start+Vector2(12,0)]),FOAM,3.5,true)
     label(center+Vector2(42,0),"Г Л У Б И Н А",28,PAPER,true)
     var level=ocean.displayed_depth()
-    var lobby=phase in ["menu","rank","pilots"]
-    var area="Солнечный риф"
-    if level>=150.:area="Сумеречные воды"
-    if level>=390.:area="Синий каньон"
-    if level>=710.:area="Ночная равнина"
-    if level>=1100.:area="Сад медуз"
-    if level>=1550.:area="Впадина «Ковчег»"
+    var lobby=phase in ["menu","rank","pilots","review"]
+    var area=ZONES[zone(level)][1]
     if not lobby:label(Vector2(x,y+81),"%d м"%roundi(level),55,PAPER,true)
     if not lobby and (not keyboard or size.y>=1200.):label(Vector2(x,y+133),area,23,PALE)
     var c=Vector2(size.x-x-36,y+11)
@@ -506,6 +502,23 @@ func viewport_marks():
         for s in [-1,1]:draw_line(c+Vector2(4,5*s),c+Vector2(15,-5*s),ALERT,2.5,true)
     var right=size.x-x
     if lobby:return
+    if not keyboard and phase in ["input","plunge","result","confirm","checking","offline"]:
+        var space=clampf((size.x-700.)/book.ROUNDS,22.,43.)
+        var origin=Vector2(size.x*.5-space*5.,y+6)
+        for i in book.ROUNDS:
+            var hue=Color("#9abdc780")
+            if i<book.recap.size():
+                var turn=book.recap[i]
+                hue=grade_color(turn.rank) if turn.gain>0 else Color("#667988")
+            var active=i==book.station and phase not in ["plunge","result"]
+            box(Rect2(origin.x+i*space+2.,origin.y-4.,space-5.,8.),PAPER if active else hue,4)
+        var current_zone=zone(level)
+        if current_zone+1<ZONES.size() and phase!="plunge":
+            var next=ZONES[current_zone+1]
+            var remaining=maxi(0,next[0]-roundi(level))
+            var c2=Vector2(size.x*.5,y+50.)
+            box(Rect2(c2-Vector2(187,21),Vector2(374,42)),Color("#051525a9"),20)
+            label(c2,"%s   ·   ещё %d м"%[next[1],remaining],20,PAPER,true,true,350.)
     var score="%d"%(roundi(level)*10)
     label(Vector2(right-64,y+91),"ОЧКИ",18,PALE,true,true)
     label(Vector2(right-64,y+134),score,36,RUBY if book.record.get("rank",0)>=90 else AMBER,true,true)
@@ -575,7 +588,9 @@ func draw_terminal():
         return
     box(panel.grow(4.),Color("#05112177"),30)
     box(panel,Color("#06192bf6"),26,Color("#6596ae9b"))
-    var station=CHOICES[book.mode][0].to_upper()+"    /    РАУНД  %d ИЗ 5"%mini(book.station+1,5)
+    var at=book.station-1 if phase=="result" else book.station
+    var round_title=topic_title(book.questions[at].topic)
+    var station=round_title.to_upper()+"    /    %02d ИЗ %d"%[at+1,book.ROUNDS]
     var center=panel.get_center()
     var slot=Rect2(right-358.,bottom-106.,358.,75.)
     var first=Rect2(left,bottom-106.,320.,75.)
@@ -586,23 +601,22 @@ func draw_terminal():
         var gain=int(r.get("gain",0))
         var ok=gain>0
         var col=grade_color(r.rank) if ok else ALERT
-        var heading=CHOICES[book.mode][0].to_upper()+"   /   РАУНД  %d ИЗ 5"%book.station
-        label(Vector2(left,top.y+48.),heading,23,col,true)
+        label(Vector2(left,top.y+48.),station,23,col,true)
+        label(Vector2(right-149.,top.y+48.),quality(r.rank).to_upper() if ok else "БЕЗ ОЧКОВ",22,col,true,true,281.)
         var verdict="Время вышло"
-        var detail="Подходят   ·   "+r.get("examples","")
+        var detail="Пример   ·   %s    +%d м"%[r.other,book.reward(r.other_rank)]
         if ok:
             verdict="%s    +%d м"%[r.word,gain]
-            detail=quality(r.rank)+" ответ    ·    "+r.source+"    ·    +%d очков"%(gain*10)
+            var other=book.reward(r.other_rank)
+            detail=("Ещё глубже" if other>gain else "Для сравнения")+"    ·    %s    +%d м"%[r.other,other]
         elif r.get("status")=="miss":verdict="Ответ «"+str(r.word)+"» не засчитан"
         elif r.get("status")=="declined":verdict="Исправление отклонено"
         elif r.get("status")=="unavailable":verdict="Ответ не удалось проверить"
-        if not ok and book.mode in book.TAP:
-            if r.status=="miss":verdict="В этот раз не получилось"
-            if book.mode=="orbit":detail="Цепочка прервана. Следующая серия начнётся с нуля."
-            elif not r.get("solution","").is_empty():detail="Верный ответ   ·   "+r.solution
         label(line,verdict,39,col if ok else PAPER,true,false,w-64.)
-        label(line2,detail,26,col if ok else PALE,false,false,w-64.)
-        label(Vector2(left,bottom-68.),"Глубина  %d м   ·   Верно  %d из %d"%[book.metres,book.solved,book.station],24,col,true,false,w-475.)
+        label(line2,detail,26,PALE,false,false,w-64.)
+        var summary="%d / %d верно"%[book.solved,book.station]
+        if ok:summary="+%d очков   ·   %s"%[gain*10,r.source]
+        label(Vector2(left,bottom-68.),summary,24,col,true,false,w-475.)
         button("next",slot,"Дальше",true,28)
         return
     if phase=="checking":
@@ -626,10 +640,6 @@ func draw_terminal():
         button("check",slot,"Проверить ещё раз",true,26)
         return
     paint_timer(left,top.y,w)
-    if book.mode in book.TAP:
-        label(Vector2(right-235,top.y+58.),"Серия  ×%d"%book.streak,23,AMBER,true,true)
-        puzzle.paint(self)
-        return
     button("clue",Rect2(right-282.,top.y+30.,189.,58.),"Подсказка",false,23)
     var question=book.question().text
     var mid=top.y+(135. if h<=350. else 153.)
@@ -640,7 +650,8 @@ func draw_terminal():
         label(Vector2(left,mid-20),question.left(a),points-3,PAPER,true,false,w-64.)
         label(Vector2(left,mid+19),question.substr(a+1),points-3,PAPER,true,false,w-64.)
     else:label(Vector2(left,mid),question,points,PAPER,true,false,w-64.)
-    var info="Попытка 1 из 2    ·    Редкий ответ даёт больше метров" if book.attempt==1 else "Последняя попытка    ·    Введите другой ответ"
+    var info="Две попытки    ·    Чем реже ответ, тем глубже спуск"
+    if book.attempt==2:info="«"+book.rejected.left(27)+"» не засчитано. Осталась одна попытка."
     if not feedback.is_empty():info=feedback
     label(Vector2(left,bottom-147.),info,25,PALE if feedback.is_empty() and book.attempt==1 else AMBER,false,false,w-68.)
     var kc=Vector2(right-260,bottom-70)
@@ -671,7 +682,8 @@ func _draw():
     if not book:return
     buttons.clear()
     viewport_marks()
-    if phase in ["menu","rank","pilots"]:draw_lobby()
+    if phase=="review":draw_review()
+    elif phase in ["menu","rank","pilots"]:draw_lobby()
     elif phase=="plunge":plunge_view()
     else:draw_terminal()
     if keyboard:draw_keyboard()
@@ -690,26 +702,50 @@ func emblem(id,c,hue):
             var pts=PackedVector2Array()
             for i in 41:pts.append(c+Vector2(9*cos(TAU*i/40.),20*sin(TAU*i/40.)))
             draw_polyline(pts,hue,2.,true)
-        "orbit":
-            draw_circle(c,9.,hue)
-            draw_arc(c,22,0.,TAU,48,dim,2.,true)
-            draw_circle(c+Vector2.from_angle(clock*1.35)*22.,5.,hue)
-            draw_circle(c+Vector2.from_angle(clock*1.35+PI)*22.,3.,hue)
-        "lab":
-            draw_polyline(PackedVector2Array([c+Vector2(-6,-19),c+Vector2(-6,-4),c+Vector2(-18,17),c+Vector2(18,17),c+Vector2(6,-4),c+Vector2(6,-19)]),hue,2.7,true)
-            draw_line(c-Vector2(11,19),c+Vector2(11,-19),hue,3.,true)
-            draw_line(c+Vector2(-11,6),c+Vector2(11,6),hue,2.,true)
-            draw_circle(c+Vector2(0,1.8*sin(clock*2.)),2.6,hue)
-        "cipher":
-            for s in [-1,1]:
-                draw_polyline(PackedVector2Array([c+Vector2(12*s,-10),c+Vector2(22*s,0),c+Vector2(12*s,10)]),hue,3.2,true)
-            draw_line(c+Vector2(5,-16),c+Vector2(-5,16),hue,3.,true)
-        "archive":
+        "mix":
+            for j in 3:
+                var height=10.+j*7.+4.*sin(clock*2.+j)
+                var x=c.x+12.*(j-1)
+                draw_line(Vector2(x,c.y-16.),Vector2(x,c.y+17.),dim,2.,true)
+                draw_circle(Vector2(x,c.y-16.+height),4.3,hue)
+        "cinema":
+            draw_rect(Rect2(c+Vector2(-19,-8),Vector2(38,25)),hue,false,2.7,true)
+            draw_line(c+Vector2(-20,-14),c+Vector2(18,-21),hue,6.,true)
             for i in 3:
-                var dx=-12.+i*12.
-                draw_line(c+Vector2(dx,-7),c+Vector2(dx,11),hue,4.,true)
-            draw_polyline(PackedVector2Array([c+Vector2(-21,-10),c+Vector2(0,-20),c+Vector2(21,-10),c+Vector2(-21,-10)]),hue,2.6,true)
-            draw_line(c+Vector2(-21,16),c+Vector2(21,16),hue,3.,true)
+                var v=c+Vector2(-13.+12.*i,-15.-2.*i)
+                draw_line(v-Vector2(2,3),v+Vector2(2,3),INK,3.,true)
+            draw_colored_polygon(PackedVector2Array([c+Vector2(-4,-3),c+Vector2(7,4),c+Vector2(-4,11)]),hue)
+        "music":
+            for i in 5:
+                var x=c.x+9.*(i-2)
+                var h=4.+(1.+sin(clock*3.2+i*1.76))*7.5
+                draw_line(Vector2(x,c.y-h),Vector2(x,c.y+h),hue,4.,true)
+        "games":
+            var pts=PackedVector2Array()
+            for v in [Vector2(-15,-12),Vector2(15,-12),Vector2(20,-5),Vector2(23,11),Vector2(18,16),Vector2(9,8),Vector2(-9,8),Vector2(-18,16),Vector2(-23,11),Vector2(-20,-5),Vector2(-15,-12)]:pts.append(c+v)
+            draw_polyline(pts,hue,2.4,true)
+            draw_line(c+Vector2(-15,-2),c+Vector2(-5,-2),hue,2.5,true)
+            draw_line(c+Vector2(-10,-7),c+Vector2(-10,3),hue,2.5,true)
+            draw_circle(c+Vector2(8,1),2.1,hue)
+            draw_circle(c+Vector2(13,-5),2.1,hue)
+        "cars":
+            draw_arc(c,20.,0.,TAU,55,hue,3.,true)
+            draw_circle(c,6.,hue)
+            for i in 3:
+                var v=Vector2.from_angle(PI*.5+TAU*i/3.+sin(clock)*.18)
+                draw_line(c+v*5,c+v*19,hue,3.8,true)
+        "sport":
+            draw_arc(c,20.,0.,TAU,55,hue,2.7,true)
+            for i in 3:
+                var points=PackedVector2Array()
+                for j in 19:points.append(c+Vector2.from_angle(-PI*.5+j*.068).rotated(TAU*i/3.)*17.-Vector2(0,-17.).rotated(TAU*i/3.))
+                draw_polyline(points,hue,2.4,true)
+        "animals":
+            for i in 4:
+                var a=(i-1.5)*.81
+                draw_circle(c+Vector2(sin(a)*19.,-cos(a)*17.),4.7,hue)
+            draw_circle(c+Vector2(0,7),8.8,hue)
+            for side in [-1,1]:draw_circle(c+Vector2(7*side,11),6.6,hue)
 
 func standing(row):
     if syncing:return "Считаем места…"
@@ -724,7 +760,7 @@ func draw_lobby():
     var a=x+34.
     var b=x+w-34.
     var set=CHOICES[book.mode]
-    var accent=Color(set[3])
+    var accent=Color(set[2])
     var r=Rect2(x,y,w,600.)
     box(r.grow(5.),Color("#02121c5a"),32)
     box(r,Color("#051729ef"),27,Color("#7fa8c365"))
@@ -744,7 +780,7 @@ func draw_lobby():
             label(Vector2(b-137,h+34),"%d очков"%sum_pts,25,INK if on else FOAM,true,true)
         button("menu",Rect2(b-260,y+501,260,70),"Назад")
         return
-    label(Vector2(a,y+58),"Выберите игру",39,PAPER,true)
+    label(Vector2(a,y+58),"Выберите тему",39,PAPER,true)
     if not online:button("pilots",Rect2(b-371,y+27,172,65),"Игрок %d"%book.player)
     button("rating",Rect2(b-184,y+27,184,65),"Рейтинг")
     var dx=(b-a+14.)/3.
@@ -752,23 +788,21 @@ func draw_lobby():
     for id in CHOICES:
         var data=CHOICES[id]
         var active=book.mode==id
-        var hue=Color(data[3])
-        var tile=Rect2(a+dx*(i%3),y+119.+floorf(i/3.)*146.,dx-14.,132.)
+        var hue=Color(data[2])
+        var tile=Rect2(a+dx*(i%3),y+111.+floorf(i/3.)*102.,dx-14.,91.)
         buttons["game_"+id]=tile
         var lit=active or tile.has_point(cursor)
         box(tile,Color("#10283b").lerp(hue,.145 if lit else .016),17,Color(hue,1. if active else (.46 if lit else .15)))
         var p=tile.position
         emblem(id,p+Vector2(44,47),hue)
         label(p+Vector2(83,46),data[0],30,hue if active else PAPER,true,false,tile.size.x-98.)
-        label(p+Vector2(22,99),data[1],23,PALE,false,false,tile.size.x-42.)
         if active:draw_circle(tile.end-Vector2(19,17),4.6,hue)
         i+=1
-    label(Vector2(a,y+447),set[2],28,PAPER,true,false,w-66.)
+    label(Vector2(a,y+447),set[1],28,PAPER,true,false,w-66.)
     var ongoing=not book.done() and (book.station>0 or book.deadline>0. or not book.locked.is_empty())
-    var spec="5 раундов   ·   25 секунд   ·   2 попытки"
+    var spec="10 вопросов   ·   25 секунд   ·   2 попытки"
     label(Vector2(a,y+509),spec,23,PALE,false,false,w-439.)
-    var bonus="Серия верных ответов" if book.mode in book.TAP else "Редкость ответа"
-    var personal="Рекорд  %d очков"%(book.best*10) if book.best else bonus+"  ·  до 700 м"
+    var personal="Рекорд  %d очков"%(book.best*10) if book.best else "Чем реже ответ, тем глубже спуск"
     label(Vector2(a,y+551),personal,24,accent,true,false,w-439.)
     button("start",Rect2(b-342,y+491,342,80),"Продолжить" if ongoing else "Начать",true,29)
 
@@ -779,13 +813,13 @@ func draw_rank(a,b,y):
     button("return",Rect2(b-178,y+24,178,64),"Назад")
     var dx=(b-a-14.)*.5
     button("theme",Rect2(a,y+106,dx,65),CHOICES[book.mode][0],not total_tab,25)
-    button("overall",Rect2(b-dx,y+106,dx,65),"Все игры",total_tab,25)
+    button("overall",Rect2(b-dx,y+106,dx,65),"Все темы",total_tab,25)
     var rows=board.overall if total_tab else board.board
     var info=board.game if total_tab else board.match
-    label(Vector2(a,y+207),"Сумма рекордов в шести играх" if total_tab else "Личные рекорды в этой игре",23,PALE)
+    label(Vector2(a,y+207),"Сумма рекордов по всем темам" if total_tab else "Лучшие результаты в этой теме",23,PALE)
     if rows.is_empty():
         label(Vector2((a+b)*.5,y+328),"Здесь появятся первые результаты",32,PAPER,true,true)
-        label(Vector2((a+b)*.5,y+387),"Завершите все пять раундов, чтобы попасть в рейтинг.",24,PALE,false,true)
+        label(Vector2((a+b)*.5,y+387),"Завершите матч из десяти раундов, чтобы попасть в рейтинг.",24,PALE,false,true)
     for i in mini(5,rows.size()):
         var row=rows[i]
         var p=Vector2(a,y+255.+i*50.)
@@ -794,7 +828,7 @@ func draw_rank(a,b,y):
         label(p+Vector2(32,0),str(int(row.rank)),25,AMBER if row.rank==1 else PALE,true,true)
         label(p+Vector2(83,0),row.name+("   ·   вы" if row.mine else ""),25,shade,true,false,b-a-320.)
         label(Vector2(b-101,p.y),"%d очков"%row.score,24,shade,true,true)
-    var caption="За все игры" if total_tab else ("За матч" if prior_phase=="result" and book.done() else "По рекорду")
+    var caption="За все темы" if total_tab else ("За матч" if prior_phase=="result" and book.done() else "По рекорду")
     label(Vector2(a,y+541),caption+"    ·    "+standing(info),26,FOAM,true,false,b-a-230.)
     if online:
         button("update",Rect2(b-200,y+508,200,65),"Повторить" if unsynced else "Обновить")
@@ -810,18 +844,66 @@ func draw_finish(col):
     box(Rect2(panel.position.x,y,width,457.),Color("#06192bf9"),26,Color("#6596ae9b"))
     label(Vector2(a,y+46),CHOICES[book.mode][0].to_upper()+"   /   ИТОГИ МАТЧА",23,FOAM,true)
     label(Vector2(b-115,y+46),scope,22,PALE,false,true)
-    label(Vector2(a,y+107),"%d очков     ·     %d м     ·     %d из 5"%[book.metres*10,book.metres,book.solved],41,PAPER,true,false,width-66.)
-    var tail="Время вышло" if run.status=="timeout" else "Без очков"
+    label(Vector2(a,y+107),"%d очков     ·     %d м     ·     %d из 10"%[book.metres*10,book.metres,book.solved],41,PAPER,true,false,width-66.)
+    var tail=""
     if run.gain>0:tail=run.word+"   ·   +%d м"%run.gain
-    elif book.mode!="orbit":tail="Подходят   ·   "+run.examples
-    label(Vector2(a,y+164),"Раунд 5   /   "+tail,24,col,true,false,width-66.)
+    else:tail="Подходит   ·   "+run.other
+    label(Vector2(a,y+164),"Раунд 10   /   "+tail,24,col,true,false,width-66.)
     var dx=(b-a+14.)*.5
     for i in 2:
         var p=Vector2(a+i*dx,y+206.)
         box(Rect2(p,Vector2(dx-14.,112)),Color("#113249"),16)
         var info=board.match if i==0 else board.game
-        var caption="Этот матч" if i==0 else "Все игры"
+        var caption="Этот матч" if i==0 else "Все темы"
         label(p+Vector2(20,31),caption+"   ·   %d очков"%info.score,23,PALE,false,false,dx-54.)
         label(p+Vector2(20,76),standing(info),30,FOAM if i==0 else AMBER,true,false,dx-54.)
-    var step=(b-a+14.)/3.
-    for i in 3:button(["menu","rating","retry"][i],Rect2(a+i*step,y+349,step-14.,75),["Выбор игры","Рейтинг","Ещё матч"][i],i==2,26)
+    var step=(b-a+14.)/4.
+    for i in 4:button(["menu","rating","review","retry"][i],Rect2(a+i*step,y+349,step-14.,75),["Темы","Рейтинг","Разбор","Ещё матч"][i],i==3,25)
+
+func draw_review():
+    var w=panel.size.x
+    var x=panel.position.x
+    var y=size.y*.5-231.
+    var a=x+34.
+    var b=x+w-34.
+    var r=book.recap[review_index]
+    box(Rect2(x,y,w,625.),Color("#051729f7"),27,Color("#7fa8c365"))
+    label(Vector2(a,y+53),"Разбор матча",36,PAPER,true)
+    button("review_back",Rect2(b-185,y+24,185,63),"К итогам")
+    var dx=(b-a+10.)/book.ROUNDS
+    for i in book.ROUNDS:
+        var q=book.recap[i]
+        var col=grade_color(q.rank) if q.gain>0 else Color("#8297a4")
+        var tile=Rect2(a+dx*i,y+111.,dx-10.,76.)
+        buttons["round_%d"%i]=tile
+        box(tile,Color(col,.21 if review_index==i else .055),12,col if review_index==i else Color(col,.22))
+        label(tile.get_center()-Vector2(0,7),str(i+1),26,PAPER,true,true)
+        var rail=tile.size.x-22.
+        draw_line(tile.position+Vector2(11,60),tile.position+Vector2(11+rail,60),Color(col,.14),4.,true)
+        if q.gain>0:draw_line(tile.position+Vector2(11,60),tile.position+Vector2(11+rail*sqrt(q.gain/700.),60),col,4.,true)
+    var topic=topic_title(book.questions[review_index].topic)
+    label(Vector2(a,y+228.),"РАУНД %02d   /   %s"%[review_index+1,topic.to_upper()],21,FOAM,true)
+    var qtext=r.question
+    if heavy.get_string_size(qtext,HORIZONTAL_ALIGNMENT_LEFT,-1,30).x>b-a:
+        var split=qtext.rfind(" ",qtext.length()/2+5)
+        label(Vector2(a,y+273.),qtext.left(split),30,PAPER,true,false,b-a)
+        label(Vector2(a,y+311.),qtext.substr(split+1),30,PAPER,true,false,b-a)
+    else:label(Vector2(a,y+289.),qtext,30,PAPER,true,false,b-a)
+    var other=book.reward(r.other_rank)
+    var own=r.word
+    if own.is_empty():own="Время вышло" if r.status=="timeout" else "Без ответа"
+    for j in 2:
+        var v=Vector2(a,y+352.+83.*j)
+        var hue=grade_color(r.other_rank) if j==1 else (grade_color(r.rank) if r.gain>0 else ALERT)
+        box(Rect2(v,Vector2(b-a,72)),Color(hue,.085),12)
+        var caption="Твой ответ" if j==0 else ("Глубже" if other>r.gain else "Сравнение")
+        label(v+Vector2(18,36),caption,22,PALE)
+        label(v+Vector2(190,36),own if j==0 else r.other,26,PAPER,true,false,b-a-394.)
+        label(Vector2(b-93,v.y+36),"+%d м"%(r.gain if j==0 else other),28,hue,true,true)
+    button("review_prev",Rect2(a,y+534,176,64),"Назад")
+    button("review_next",Rect2(b-176,y+534,176,64),"Дальше",true)
+    var note=quality(r.rank)+" ответ" if r.gain>0 else "За раунд 0 очков"
+    if board.has("frequency") and board.frequency.size()==book.ROUNDS:
+        var count=board.frequency[review_index]
+        if count.total>=2 and r.gain>0:note="Так ответили %d из %d игроков"%[count.same,count.total]
+    label(Vector2((a+b)*.5,y+565.),note,23,PALE,false,true,b-a-386.)

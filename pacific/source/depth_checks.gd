@@ -10,14 +10,18 @@ func expect(value,context):
 func _initialize():
     var b=Book.new(true)
     var count=0
+    b.select("ocean")
     expect(b.exact("  КИТ! ")[0]=="Кит","punctuation")
     expect(b.exact("ДЕЛЬФИНЫ")[0]=="Дельфин","aliases")
     expect(b.exact("дельфни")==null and b.candidate("дельфни")[0]=="Дельфин","transposition")
     expect(b.candidate("ltkmaBy")[0]=="Дельфин","keyboard")
     expect(b.candidate("скат")==null,"avoid short false positive")
-    expect(Book.reward(20)==12 and Book.reward(60)==98 and Book.reward(100)==700,"distance")
+    expect(Book.reward(20)==12 and Book.reward(60)==204 and Book.reward(100)==700,"distance")
+    for rank in range(21,101):
+        expect(Book.reward(rank)>Book.reward(rank-1),"distinct rarity "+str(rank))
     var name="user://depth-check-%d.cfg"%Time.get_ticks_usec()
     var disk=Book.new(true,name)
+    disk.select("ocean")
     disk.start()
     var until=disk.deadline
     disk=Book.new(true,name)
@@ -57,18 +61,18 @@ func _initialize():
     resume.settle("ok",target[0],target[1])
     expect(resume.station==4 and resume.solved==2,"can earn on second try")
     DirAccess.remove_absolute(ProjectSettings.globalize_path(name))
-    var all=[]
+    var all=b.modes.mix
+    expect(all.size()>=120,"broad pool")
+    expect(b.modes.size()==9,"theme count")
     for mode in b.modes:
         for id in b.modes[mode]:
-            expect(id not in all and b.lookup.has(id),"unique station "+id)
-            all.append(id)
-    expect(all.size()==90,"full set")
-    b.questions=b.lookup.values()
+            expect(b.lookup.has(id) and (mode=="mix" or b.lookup[id].topic==mode),"active station "+id)
+    b.questions=all.map(func(k):return b.lookup[k])
     for station in b.questions.size():
         b.station=station
         b.index_words()
         var q=b.question()
-        expect(q.answers.size()>=3 and not q.hint.is_empty(),q.id+" clue")
+        expect(q.answers.size()>=10 and not q.hint.is_empty(),q.id+" clue")
         for row in q.answers:
             for i in row.size():
                 if i==1:continue
@@ -76,7 +80,7 @@ func _initialize():
                 expect(b.exact(word)==row,q.id+" "+word)
                 count+=1
     b.select("ocean")
-    b.station=4
+    b.station=9
     b.metres=Book.BOTTOM-700
     b.start()
     b.commit("ответ")
@@ -87,12 +91,15 @@ func _initialize():
     b.restart()
     expect(b.best==record and b.metres==0 and b.station==0 and not b.done(),"restart")
     b.player=2
-    b.select("lab")
-    for j in 5:
+    b.select("cinema")
+    for j in Book.ROUNDS:
         b.start()
-        b.commit("тест")
-        b.settle("ok","тест",20)
-        expect(b.record.rank==Book.COMBO[j],"combo")
+        var first=b.question().answers[0]
+        b.commit(first[0])
+        b.settle("ok",first[0],int(first[1]))
+        expect(b.record.rank==int(first[1]),"rarity only")
+        expect(b.recap[j].other!=first[0],"comparison")
+    expect(b.done() and b.recap.size()==10 and b.rounds.size()==10,"review")
     expect(b.local_rating(true).game.top==100,"two distinct local players")
     b.player=1
     b.select("ocean")
@@ -103,6 +110,10 @@ func _initialize():
             b.restart()
             var seen={}
             for k in b.order:seen[k]=true
-            expect(b.order.size()==5 and seen.size()==5,"five distinct")
+            expect(b.order.size()==10 and seen.size()==10,"ten distinct")
+            if id=="mix":
+                var topics={}
+                for item in b.questions:topics[item.topic]=true
+                expect(topics.size()==10,"mixed hand")
     print("DEPTH_CHECK ",all.size()," stations / ",count," submitted variants / ",failures," failures")
     quit(1 if failures>0 else 0)

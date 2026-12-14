@@ -10,8 +10,8 @@ in Godot. The dive ambience and signals were synthesised for the expedition.
 The question bank ships in depth/catalog.json. Rarity is estimated for the game.
 The device saves local progress. Unrecognised open answers can be checked
 by the configured model service. Only a short question and term go to the
-model. Authenticated Mini App matches send the five stations and accepted
-terms to the game server for scoring. The leaderboard stores personal bests.
+model. Authenticated Mini App matches send the ten stations and accepted
+terms to the game server for scoring. The leaderboard stores personal bests and digests of accepted terms for answer comparisons.
 
 ## Bayview neighbourhood
 

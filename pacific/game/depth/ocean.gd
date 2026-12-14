@@ -41,7 +41,7 @@ const PALETTES=[
     [Vector3(.024,.012,.105),Vector3(.39,.196,.78),Vector3(.89,.68,1.)],
     [Vector3(.009,.076,.085),Vector3(.22,.6,.21),Vector3(.84,1.,.24)],
     [Vector3(.077,.035,.092),Vector3(.91,.357,.066),Vector3(1.,.862,.395)],
-    [Vector3(.085,.028,.14),Vector3(.935,.276,.418),Vector3(1.,.786,.593)]
+    [Vector3(.085,.028,.14),Vector3(.75,.245,.37),Vector3(1.,.786,.593)]
 ]
 var palette_id=0
 var palette_mix=[1.,0.,0.,0.,0.,0.]
@@ -489,7 +489,8 @@ func _process(dt):
         descent=maxf(0.,descent-minf(dt,.125)/duration)
         travel=start_travel+leg*smoothstep(0.,1.,1.-descent)
     var current=displayed_depth()
-    habitat=pow(clampf(current/1890.,0.,1.),.61)
+    habitat=pow(clampf(current/2300.,0.,1.),.58)
+    water.set_shader_parameter("trench_depth",smoothstep(1850.,6800.,current))
     var dims=get_viewport().get_visible_rect().size
     var aspect=dims.x/maxf(1.,dims.y)
     var wide=minf(1.,aspect/1.56)

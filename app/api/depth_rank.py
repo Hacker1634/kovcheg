@@ -17,18 +17,25 @@ from app.db import Base, begin_game_write, get_db
 from app.models import User
 
 router = APIRouter(prefix="/api/depth", tags=["depth"], dependencies=[Depends(require_open_section("arcade"))])
-Mode = Literal["ocean", "atlas", "orbit", "lab", "cipher", "archive"]
-STREAK_MODES = {"orbit", "lab", "archive"}
-STREAK_RANKS = (50, 65, 78, 89, 100)
+Mode = Literal["ocean", "atlas", "mix", "cinema", "music", "sport", "cars", "games", "animals"]
+ROUNDS = 10
+
+
+class DepthChoice(Base):
+    """Only the latest valid choice per player counts in answer comparisons."""
+    __tablename__ = "depth_choices"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    station: Mapped[str] = mapped_column(String(36), primary_key=True, index=True)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 class DepthBest(Base):
     """Registered before the normal application startup calls Base.metadata.create_all."""
 
-    __tablename__ = "depth_bests"
+    __tablename__ = "depth_ten_bests"
     __table_args__ = (
-        CheckConstraint("score BETWEEN 0 AND 35000", name="ck_depth_best_score"),
-        Index("ix_depth_bests_mode_score", "mode", "score"),
+        CheckConstraint("score BETWEEN 0 AND 70000", name="ck_depth_ten_best_score"),
+        Index("ix_depth_ten_bests_mode_score", "mode", "score"),
     )
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
@@ -51,18 +58,20 @@ class Round(BaseModel):
 class Match(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Mode
-    rounds: list[Round] = Field(max_length=5)
+    rounds: list[Round] = Field(max_length=ROUNDS)
 
     @model_validator(mode="after")
     def check_questions(self):
         if self.rounds:
             ids = {turn.station for turn in self.rounds}
-            if len(ids) != 5 or not ids.issubset(modes()[self.mode]) or not ids.issubset(depth.questions()):
-                raise ValueError("Нужно пять разных вопросов выбранной темы")
+            if len(ids) != ROUNDS or not ids.issubset(modes()[self.mode]) or not ids.issubset(depth.questions()):
+                raise ValueError("Нужно десять разных вопросов выбранной темы")
+            if self.mode == "mix" and len({depth.questions()[i]["topic"] for i in ids}) != ROUNDS:
+                raise ValueError("Для микса нужны десять разных тем")
         return self
 
 
-def rarity(turn: Round) -> int:
+def rarity(turn: Round, db: Session | None = None) -> int:
     if not turn.word:
         return 0
     for name, value, *_ in depth.questions()[turn.station]["answers"]:
@@ -70,7 +79,11 @@ def rarity(turn: Round) -> int:
             return value
     # Only open questions can earn credit for entries outside the catalogue.
     # Reuse an existing positive adjudication. Ranking never runs the model.
-    if turn.station in depth.OPEN:
+    if depth.is_open(turn.station):
+        if db is not None:
+            entry = db.get(depth.DepthApproval, depth.fingerprint(turn.station, turn.word))
+            if entry is not None:
+                return entry.rank
         key = depth.norm(turn.word)
         result = depth._cache.get((turn.station, key))
         if result and result["decision"] == "yes" and depth.norm(result["name"]) == key:
@@ -79,26 +92,12 @@ def rarity(turn: Round) -> int:
 
 
 def reward(rank: int) -> int:
-    # Godot roundi, for a positive value, before converting metres to points.
+    # Match the game exactly, including rounding of the quadratic term.
     step = min(80, max(0, rank - 20))
-    return (12 + (688 * step**3 + 80**3 // 2) // 80**3) * 10
+    return (12 + step + (608 * step**2 + 3200) // 6400) * 10
 
 
-def score_match(match: Match) -> int:
-    score = streak = 0
-    for turn in match.rounds:
-        rank = rarity(turn)
-        if not rank:
-            streak = 0
-            continue
-        if match.mode in STREAK_MODES:
-            rank = STREAK_RANKS[streak]
-            streak += 1
-        score += reward(rank)
-    return score
-
-
-def save_best(db: Session, uid: int, mode: Mode, score: int):
+def save_best(db: Session, uid: int, mode: Mode, score: int, accepted: dict[str, str]):
     begin_game_write(db)
     if db.get_bind().dialect.name != "sqlite":
         # Lock an existing row even when this is the player's first submission.
@@ -108,7 +107,29 @@ def save_best(db: Session, uid: int, mode: Mode, score: int):
         db.add(DepthBest(user_id=uid, mode=mode, score=score))
     elif score > record.score:
         record.score = score
+    if accepted:
+        previous = {row.station: row for row in db.scalars(select(DepthChoice).where(
+            DepthChoice.user_id == uid, DepthChoice.station.in_(list(accepted))))}
+        for station, digest in accepted.items():
+            if station in previous:
+                previous[station].digest = digest
+            else:
+                db.add(DepthChoice(user_id=uid, station=station, digest=digest))
     db.commit()
+
+
+def frequencies(db: Session, rounds: list[Round], accepted: dict[str, str]):
+    # Count distinct players, never the number of times someone submitted.
+    group = DepthChoice
+    totals, same = {}, {}
+    if accepted:
+        for station, count in db.execute(select(group.station, func.count()).where(
+                group.station.in_(list(accepted))).group_by(group.station)):
+            totals[station] = count
+        for station, count in db.execute(select(group.station, func.count()).where(
+                group.station.in_(list(accepted)), group.digest.in_(list(accepted.values()))).group_by(group.station)):
+            same[station] = count
+    return [{"same": same.get(turn.station, 0), "total": totals.get(turn.station, 0)} for turn in rounds]
 
 
 def summary(score: int | None, count: int, higher: int):
@@ -144,11 +165,20 @@ def ranking(body: Match, user: User = Depends(current_user), db: Session = Depen
     uid = user.id
     submitted = None
     if body.rounds:
-        submitted = score_match(body)
-        save_best(db, uid, body.mode, submitted)
+        submitted = 0
+        accepted = {}
+        for turn in body.rounds:
+            value = rarity(turn, db)
+            if value:
+                accepted[turn.station] = depth.fingerprint(turn.station, turn.word)
+                submitted += reward(value)
+        save_best(db, uid, body.mode, submitted, accepted)
 
     theme = select(DepthBest.user_id, DepthBest.score).where(DepthBest.mode == body.mode)
     totals = select(DepthBest.user_id, func.sum(DepthBest.score).label("score")).group_by(DepthBest.user_id)
     match, board = standings(db, theme, uid, submitted)
     game, overall = standings(db, totals, uid)
-    return {"match": match, "game": game, "board": board, "overall": overall}
+    result = {"match": match, "game": game, "board": board, "overall": overall}
+    if body.rounds:
+        result["frequency"] = frequencies(db, body.rounds, accepted)
+    return result

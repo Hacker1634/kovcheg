@@ -13,31 +13,31 @@ on the device. Returning to the games shelf releases the iframe.
 
 In free roam, walk into the seed bank on the lower deck of the Ark, or press
 P / Глубина to reach the hatch. Walk forward into the bathyscaphe and use
-E / Запустить исследование. Choose a game and play five rounds. Each round allows
-25 seconds and up to two attempts on the same clock. A correct answer earns
-a dive of 12 to 700 metres, each worth ten points. In Ocean, Atlas and Cipher,
-rarity determines the distance. Orbit, Lab and Archive reward a streak.
-For Orbit, repeat the flashes. In Lab, select the right sample. In Archive,
-reassemble the name. Use Esc to return to the ship and P to reach the street.
-Both shortcuts are disabled during a battle.
+E / Запустить исследование. Choose a topic or the mixed playlist.
+Each of ten distinct questions uses the same free-answer mechanic. Players
+have two attempts sharing 25 seconds. Each correct answer earns between 12
+and 700 metres based on its estimated rarity. The last tier is red. Every
+metre is worth ten points. Review any round from the match summary. Use Esc
+to return to the ship and P to reach the street. Both shortcuts are disabled
+during a battle.
 
 The catalogue and scoring notes are in game/depth. Each local player has
-separate saved matches and bests in user://depth.cfg. Old long expeditions
-stay in the original log section outside the new competition.
-In a signed-in Mini App, /api/depth/rank recalculates a completed match
-from five stations and their accepted terms. The server stores one best per
-account and mode. Compare a match to other players’ records in this game,
-and compare the sum of all personal records for the overall table. Ties
-share a rank. The top percentage requires at least two players. New answers
-must still have a positive verdict in the same worker's cache to count in
-shared rankings. The client controls the clock and taps, so these standings
-are intended for casual play.
+separate saved matches and bests in user://depth.cfg. Earlier five-round
+records are preserved outside this competition. The browser only requests
+shared standings for an authenticated player. The server checks all ten IDs,
+recalculates the score, and stores the best match per player and topic.
+The mixed playlist requires ten distinct topics. Ties share a rank. The
+top percentage requires at least two people. A breakdown can also show the
+frequency of an answer among players who completed a match and got that
+question right. Only the most recent successful choice per player counts.
+The server stores hashed choices and hashed accepted terms, without saving
+the free text. The client controls the clock, so these are casual rankings.
 
 ### Optional answer judge
 
 Only unknown terms on open questions go to /api/depth/judge. Online checks
 pause the timer. Corrections require confirmation. Known terms, numerical
-puzzles and tap games do not incur any model calls.
+puzzles and closed sets do not incur any model calls.
 
 Set DEPTH_API_KEY in the server environment to enable OpenRouter. Keep this
 key outside the repository and application builds. DEPTH_API_MODEL defaults

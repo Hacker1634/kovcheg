@@ -1,4 +1,4 @@
-"""Standings for the six Depth themes, using an isolated in-memory SQLite database."""
+"""Standings for the Depth themes, using an isolated in-memory SQLite database."""
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -15,7 +15,7 @@ from app.auth import current_user
 from app.db import Base, get_db
 from app.models import User
 
-OCEAN = ["whale_song", "water_world", "reef", "crew", "cephalopod"]
+OCEAN = ["whale_song", "water_world", "reef", "crew", "cephalopod", "deep_colour", "seabirds", "crustacea", "shell", "voyage"]
 ENDPOINT = "/api/depth/rank"
 
 
@@ -50,8 +50,11 @@ def client(monkeypatch):
         engine.dispose()
 
 
-def turns(mode="ocean", correct=5, index=0):
-    stations = OCEAN if mode == "ocean" else sorted(depth_rank.modes()[mode])[:5]
+def turns(mode="ocean", correct=10, index=0):
+    stations = OCEAN if mode == "ocean" else sorted(depth_rank.modes()[mode])[:10]
+    if mode == "mix":
+        by_topic = {depth.questions()[i]["topic"]: i for i in sorted(depth_rank.modes()["mix"])}
+        stations = list(by_topic.values())
     return [
         {"station": station, "word": depth.questions()[station]["answers"][index][0] if n < correct else ""}
         for n, station in enumerate(stations)
@@ -79,13 +82,13 @@ def test_empty_read_does_not_register_a_player(client):
 
 def test_current_match_replaces_own_best_only_for_current_placement(client):
     old = rank(client, rounds=turns(index=-1))
-    assert old["match"]["score"] == 35_000
+    assert old["match"]["score"] == 70_000
     rank(client, 2, rounds=turns(correct=5))
     rank(client, 3, rounds=turns(correct=1))
     recent = rank(client, rounds=turns(correct=1))
     assert recent["match"] == {"rank": 2, "count": 3, "top": 67, "score": 120}
-    assert recent["game"] == {"rank": 1, "count": 3, "top": 34, "score": 35_000}
-    assert recent["board"][0] == {"name": "Игрок 1", "score": 35_000, "rank": 1, "mine": True}
+    assert recent["game"] == {"rank": 1, "count": 3, "top": 34, "score": 70_000}
+    assert recent["board"][0] == {"name": "Игрок 1", "score": 70_000, "rank": 1, "mine": True}
     assert rank(client)["match"] == recent["game"]
 
 
@@ -94,11 +97,11 @@ def test_game_sums_only_personal_bests_and_counts_distinct_players(client):
     rank(client, 1, rounds=turns(correct=1))
     rank(client, 1, rounds=turns(correct=3))
     rank(client, 1, rounds=turns(correct=3))
-    result = rank(client, 1, mode="lab", rounds=turns("lab", correct=2))
-    assert result["match"] == {"rank": 1, "count": 1, "top": 0, "score": 480 + 1340}
-    assert result["game"] == {"rank": 1, "count": 2, "top": 50, "score": 360 + 480 + 1340}
+    result = rank(client, 1, mode="cinema", rounds=turns("cinema", correct=2))
+    assert result["match"] == {"rank": 1, "count": 1, "top": 0, "score": 240}
+    assert result["game"] == {"rank": 1, "count": 2, "top": 50, "score": 360 + 240}
     assert result["overall"][1]["score"] == 240
-    other = rank(client, 2, mode="lab")
+    other = rank(client, 2, mode="cinema")
     assert other["match"]["rank"] == 0
     assert other["game"]["rank"] == 2
 
@@ -112,22 +115,27 @@ def test_board_caps_at_five_and_ties_keep_competition_rank(client):
     assert result["match"] == {"rank": 7, "count": 7, "top": 100, "score": 120}
 
 
-@pytest.mark.parametrize("mode", ["ocean", "atlas", "cipher"])
+@pytest.mark.parametrize("mode", ["ocean", "atlas", "cinema", "music", "sport", "games", "cars", "animals", "mix"])
 def test_rarity_modes_recompute_catalog_scores(client, mode):
     rounds = turns(mode, index=-1)
     scores = [depth.questions()[turn["station"]]["answers"][-1][1] for turn in rounds]
-    expected = sum(int(12.5 + 688 * ((value - 20) / 80) ** 3) * 10 for value in scores)
+    expected = sum(int(12.5 + (value - 20) + 608 * ((value - 20) / 80) ** 2) * 10 for value in scores)
     assert rank(client, mode=mode, rounds=rounds)["match"]["score"] == expected
 
 
-@pytest.mark.parametrize("mode", ["orbit", "lab", "archive"])
-def test_streak_uses_only_consecutive_successes_in_play_order(client, mode):
-    rounds = turns(mode)
-    assert rank(client, mode=mode, rounds=rounds)["match"]["score"] == 480 + 1340 + 2740 + 4530 + 7000
-    rounds[2]["word"] = ""
-    assert rank(client, mode=mode, rounds=rounds)["match"]["score"] == 2 * (480 + 1340)
-    rounds[2]["word"] = "Неверно"
-    assert rank(client, mode=mode, rounds=rounds)["match"]["score"] == 2 * (480 + 1340)
+def test_repeated_matches_do_not_inflate_frequency(client):
+    rank(client, 1, rounds=turns())
+    rank(client, 1, rounds=turns())
+    rank(client, 2, rounds=turns(index=-1))
+    result=rank(client, 3, rounds=turns())
+    assert result["frequency"] == [{"total": 3, "same": 2}] * 10
+    result=rank(client, 2, rounds=turns())
+    assert result["frequency"] == [{"total": 3, "same": 3}] * 10
+
+
+def test_mix_needs_ten_distinct_topics(client):
+    response = client.post(ENDPOINT, headers={"X-Test-Player": "1"}, json={"mode":"mix", "rounds":turns()})
+    assert response.status_code == 422
 
 
 def test_open_entries_need_a_positive_cached_judgement_for_this_station(client):
@@ -141,7 +149,7 @@ def test_open_entries_need_a_positive_cached_judgement_for_this_station(client):
     depth._cache[("whale_song", "индийская афалина")] = {"decision": "yes", "name": rounds[0]["word"], "rank": 60}
     depth._cache[("reef", "акула меч")] = {"decision": "no"}
     depth._cache[("crew", "капитна")] = {"decision": "typo", "name": "Капитан", "rank": 20}
-    assert rank(client, rounds=rounds)["match"]["score"] == 980
+    assert rank(client, rounds=rounds)["match"]["score"] == 2040
 
 
 @pytest.mark.parametrize("case", ["missing", "extra", "duplicate", "other_mode", "unknown", "bad_mode", "score", "rank"])
@@ -166,3 +174,14 @@ def test_reject_invalid_rounds_and_claimed_points(client, case):
         rounds[4]["rank"] = 100
     assert client.post(ENDPOINT, headers={"X-Test-Player": "1"}, json=payload).status_code == 422
     assert rank(client)["overall"] == []
+
+
+def test_persistent_unknown_term_does_not_depend_on_the_worker_cache(client):
+    rounds = turns(correct=0)
+    rounds[0]["word"] = "Индийская афалина"
+    session = client.app.dependency_overrides[get_db]
+    from contextlib import contextmanager
+    with contextmanager(session)() as db:
+        db.add(depth.DepthApproval(digest=depth.fingerprint("whale_song", rounds[0]["word"]), rank=100))
+        db.commit()
+    assert rank(client, rounds=rounds)["match"]["score"] == 7000

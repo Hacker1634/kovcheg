@@ -68,6 +68,7 @@ func run():
         quit(1)
         return
     expect(not game.hud.visible and not hero.visible and d.ocean.cam.current,"isolation")
+    await click("game_ocean")
     await click("start")
     await click("keys")
     for letter in "дельфни":await click(letter)
@@ -101,6 +102,7 @@ func run():
     if not d:
         quit(1)
         return
+    await click("game_ocean")
     await key(KEY_ENTER)
     for ch in "rbn":await key(ch.to_upper().unicode_at(0),ch.unicode_at(0))
     expect(d.field.text=="rbn","hardware input")
@@ -108,6 +110,35 @@ func run():
     expect(d.phase=="confirm","keyboard layout")
     await click("approve")
     expect(d.phase=="plunge" and d.book.solved==1,"hardware submit")
+    d.ocean.move_to(d.book.metres,true)
+    for i in 3:await RenderingServer.frame_post_draw
+    for theme in d.CHOICES:
+        d.action("menu")
+        await RenderingServer.frame_post_draw
+        await click("game_"+theme)
+        await click("start")
+        if d.phase=="result":d.begin_round()
+        var misses=0
+        while not d.book.done() and misses<11:
+            misses+=1
+            if d.phase=="result":d.begin_round()
+            expect(d.phase=="input" and d.field.visible,"free input "+theme)
+            if d.phase!="input":break
+            var best=d.book.question().answers.back()
+            d.field.text=best[0]
+            d.submit()
+            expect(d.phase=="plunge","answer "+theme)
+            d.ocean.move_to(d.book.metres,true)
+            for i in 3:await RenderingServer.frame_post_draw
+        expect(d.book.done() and d.book.recap.size()==10,"match complete "+theme)
+        await click("review")
+        expect(d.phase=="review","open recap "+theme)
+        await click("round_9")
+        expect(d.review_index==9,"last round "+theme)
+        await click("review_back")
+        await click("rating")
+        expect(d.phase=="rank","open rating")
+        await click("return")
     await key(KEY_ESCAPE)
     expect(not world.dive and (world.quality_menu==null or not world.quality_menu.opened),"close")
     await key(KEY_P)

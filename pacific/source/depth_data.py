@@ -1002,5 +1002,110 @@ for question in QUESTIONS:
     rows.sort(key=lambda row: row[1])
     assert 20<=rows[0][1]<=rows[-1][1]<=100
 
+
+def collection():
+    """Only stations in the playlists can be drawn. Retain the old rows for installed clients."""
+    from depth_culture import PACK as culture
+    from depth_motion import PACK as motion
+    from depth_worlds import PACK as worlds
+
+    by_id = {row["id"]: row for row in QUESTIONS}
+    modes = {
+        "ocean": "whale_song water_world deep_colour reef crew cephalopod voyage russian_seas seabirds currents trenches crustacea shell".split(),
+        "atlas": "atlas_eu atlas_asia atlas_africa atlas_south atlas_north atlas_pacific landlocked countries_vowels euro_capital capitals states peaks galapagos canada".split(),
+    }
+    bonus = {"science": ["lab", "stars", "oneletter", "fossils"], "history": ["greek", "moonwalk", "alchemy"]}
+    reword = {
+        "whale_song":"Назови млекопитающее, которое живёт в море.",
+        "water_world":"Назови море. Подойдут и озёра, в названии которых есть слово «море».",
+        "deep_colour":"Назови обитателя океана, способного излучать собственный свет.",
+        "reef":"Назови рыбу, которая живёт в солёной воде.",
+        "crew":"Назови профессию на судне или в морской научной экспедиции.",
+        "cephalopod":"Назови головоногого моллюска, современного или вымершего.",
+        "voyage":"Назови тип плавсредства, на котором человек может выйти на воду.",
+        "currents":"Назови течение, которое может унести буй в открытом море.",
+        "shell":"Назови морского моллюска. Подойдут и виды без наружной раковины.",
+        "atlas_eu":"Назови страну Европы.",
+        "atlas_asia":"Назови государство в Азии.",
+        "atlas_africa":"Назови государство Африки.",
+        "atlas_south":"Назови страну на материке Южная Америка.",
+        "atlas_north":"Назови страну Северной Америки, включая Карибские острова.",
+        "atlas_pacific":"Назови независимую страну Океании.",
+        "landlocked":"У какой страны нет выхода к Мировому океану?",
+        "euro_capital":"В какой европейской столице можно провести отпуск?",
+        "capitals":"Назови столицу или место работы правительства страны с 2020 года.",
+        "galapagos":"Сушу какого государства пересекает экватор?",
+        "lab":"Какой элемент можно найти в таблице Менделеева?",
+        "stars":"Назови созвездие с современной карты звёздного неба.",
+        "fossils":"Назови геологический период фанерозоя.",
+        "greek":"Назови букву греческого алфавита.",
+    }
+    for ident, text in reword.items():
+        by_id[ident]["text"] = text
+    # Build constrained recall prompts from already audited lists.
+    def subset(mode, ident, source, condition, text, hint):
+        rows = [r[:] for r in by_id[source]["answers"] if condition(r[0].lower())]
+        assert len(rows) >= 10, (ident, len(rows))
+        lo, hi = rows[0][1], rows[-1][1]
+        for row in rows:
+            row[1] = round(20 + 80 * (row[1] - lo) / (hi - lo))
+        item = dict(id=ident, text=text, hint=hint, answers=rows)
+        by_id[ident] = item
+        QUESTIONS.append(item)
+        POOLS[ident] = [[name, *others] for name, _, *others in rows]
+        modes[mode].append(ident)
+
+    subset("atlas","ending","world",lambda s:s.endswith("ия"),
+           "У какой страны краткое русское название заканчивается на «ия»?",
+           "Смотри на последние две буквы. Страна может быть на любом континенте.")
+    subset("atlas","vowel_capital","capitals",lambda s:s[0] in "аоуэыяёюеи",
+           "Назови столицу, русское название которой начинается с гласной.",
+           "Вспомни крупные города в Африке или на Ближнем Востоке.")
+    subset("atlas","island_hyphen","world",lambda s:"-" in s or " " in s,
+           "Назови страну, в кратком русском названии которой есть пробел или дефис.",
+           "Например, в названии может быть указана сторона света.")
+    subset("ocean","reef_double","reef",lambda s:"-" in s,
+           "Название какой морской рыбы пишется по-русски через дефис?",
+           "Рыб часто называют в честь других животных или предметов.")
+    for mode, pack in {**culture, **motion, **worlds}.items():
+        modes[mode] = []
+        for ident, text, hint, *groups in pack:
+            assert ident.startswith(mode+"_") and len(ident)<=36
+            assert len(groups) == 5 and all(groups), ident
+            bank, ranks = [], []
+            for segment, (lo, hi) in zip(groups, [(20, 32), (42, 52), (60, 70), (77, 87), (94, 100)]):
+                items = terms(segment)
+                for i, words in enumerate(items):
+                    bank.append(words)
+                    ranks.append(round(lo + (hi-lo)*i/max(1,len(items)-1)) if len(items)>1 else hi if hi==100 else lo)
+            q(ident, text, hint, bank)
+            entry = QUESTIONS[-1]
+            for row, rank in zip(entry["answers"], ranks):
+                row[1] = rank
+            by_id[ident] = entry
+            modes[mode].append(ident)
+    # A mixed match draws one question from each of these ten independent pools.
+    available = []
+    for mode, ids in {**modes, **bonus}.items():
+        for ident in ids:
+            row = by_id[ident]
+            row["topic"] = mode
+            row["open"] = mode in {*culture, *motion, *worlds} or ident in {
+                "whale_song","water_world","deep_colour","reef","crew","cephalopod","voyage",
+                "seabirds","currents","trenches","crustacea","shell","reef_double"}
+            assert all(len(s)<=64 for name, _, *aliases in row["answers"] for s in [name,*aliases]), ident
+            assert 0 < len(row["text"]) <= 90 and 0 < len(row["hint"]) <= 98, ident
+            assert len(row["answers"])>=10,ident
+            available.append(ident)
+    assert len(set(available)) == len(available)
+    assert len(modes)==8 and all(len(ids)>=10 for ids in modes.values())
+    modes["mix"] = available
+    summary = [by_id[k] for k in available]
+    print("Active:", len(available), "questions", sum(len(q["answers"]) for q in summary), "answers",
+          sum(len(r)-1 for q in summary for r in q["answers"]), "forms")
+    (OUT/"modes.json").write_bytes((json.dumps(modes, indent=2)+"\n").encode())
+
+
 if __name__ == "__main__":
+    collection()
     save()
