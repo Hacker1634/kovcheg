@@ -652,6 +652,44 @@ func check_touch_slots():
     button(KEY_BACKSPACE)
     print("SLOTS_CHECK direct selection | empty slot | independent movement | active refill")
 
+func check_reticle():
+    button(KEY_BACKSPACE)
+    var a=world.matchplay.arena
+    a.equip(0)
+    simulate(54)
+    for near in [false,true]:
+        a.aim_enable(near)
+        for side in [true,false]:
+            hero.right=side
+            simulate(36)
+            var camera=hero.cam
+            var hand_side=1. if side else -1.
+            var chest=hero.actor.position+Vector3.UP*1.38
+            var separation=(camera.position-chest).dot(camera.basis.x)*hand_side
+            expect(separation>(.39 if near else .44) and hero.actor.visible,"Reticle too close to player")
+            var mid=get_viewport().get_visible_rect().size*.5
+            expect(camera.project_ray_normal(mid).dot(-camera.basis.z)>.9999,"Off-centre HUD")
+    a.aim_enable(false)
+    hero.right=true
+    hero.virtual=Vector2.RIGHT
+    simulate(32)
+    expect(absf(angle_difference(hero.heading,hero.orbit))<.04 and hero.speed>4.,"Side-step framing")
+    hero.virtual=Vector2.ZERO
+    var saved=hero.cases
+    hero.cases=saved.duplicate()
+    hero.cases.append(Vector2(0.,-30.))
+    hero.at=Vector2(-.973,-30.)
+    hero.orbit=PI*.5
+    hero.elevation=.32
+    hero.pose(0.,0.)
+    hero.follow(0.,true)
+    expect(hero.close_view and not hero.actor.visible and not a.holder.visible and not a.pack.visible,"Inside avatar")
+    hero.cases=saved
+    hero.home()
+    expect(not hero.close_view and hero.actor.visible and a.holder.visible and a.pack.visible,"Camera did not recover")
+    button(KEY_BACKSPACE)
+    print("RETICLE_CHECK both shoulders | focus | lateral movement | wall | recovery")
+
 func check_arena():
     var g=world.matchplay
     var a=g.arena
@@ -1330,6 +1368,7 @@ func test(street,runner,save):
     await get_tree().process_frame
     check_circle()
     if world.gestures:check_touch_slots()
+    check_reticle()
     check_arena()
     check_windows()
     button(KEY_BACKSPACE)

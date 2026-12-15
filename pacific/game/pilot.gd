@@ -57,6 +57,7 @@ var zoom=2.65
 var arm_len=2.65
 var wall_blend=0.
 var shoulder=.18
+var close_view=false
 var rise=0.
 var upspeed=0.
 var walking=false
@@ -211,6 +212,7 @@ func clear_input():
     speed=0.
 
 func leave():
+    set_close_view(false)
     clear_input()
     follow_on=false
     visible=false
@@ -372,20 +374,24 @@ func step(dt:float):
     if stick.length()>.08:
         desired=stick.normalized()*lerpf(0.,6.6,(stick.length()-.08)/.92)
     var aiming=actor.aim_goal>0. or (focus and actor.carrying) or (street.matchplay.is_inside_tree() and street.matchplay.melee.active)
-    actor.facing_lock=aiming
     if aiming:
         var backward=maxf(0.,desired.normalized().y)
         desired=desired.limit_length((2.46 if focus else 3.75)*(1.-.22*backward))
-        if reversal>0. or actor.turn_t<1.:actor.release_turn()
-        reversal=0.
     elif actor.carrying and street.matchplay.arena.fill>0.:
         desired=desired.limit_length(3.84)
+    # Use the existing side-step cycle at normal pace so the arms do not
+    # sweep across the centre during lateral movement. Sprint still turns.
+    var tracking_speed=5.1 if actor.facing_lock else 4.65
+    actor.facing_lock=aiming or (actor.carrying and desired.length()<tracking_speed and speed<5.1)
+    if actor.facing_lock:
+        if reversal>0. or actor.turn_t<1.:actor.release_turn()
+        reversal=0.
     desired=desired.rotated(-orbit)
     var steer=0.
     if actor.profile==1 and reversal>0. and desired.length()>.18 and absf(angle_difference(reversal_goal,goal_yaw(desired)))>.52:
         reversal=0.
         actor.release_turn()
-    if aiming:
+    if actor.facing_lock:
         steer=angle_difference(heading,orbit)
     elif desired.length()>.18:
         var goal=goal_yaw(desired)
@@ -470,7 +476,7 @@ func step(dt:float):
         else:
             reversal=0.
             actor.release_turn()
-    if drive and not aiming and rise>0. and desired.length()>.18:
+    if drive and not actor.facing_lock and rise>0. and desired.length()>.18:
         # In flight the body can turn before horizontal velocity changes sign.
         # Keep angular travel continuous as the feet prepare for contact.
         var air_angle=angle_difference(heading,goal_yaw(desired))
@@ -478,7 +484,7 @@ func step(dt:float):
         var air_rate=lerpf(7.7,5.75,smoothstep(.04,.44,rise))
         heading=wrapf(heading+clampf(air_angle,-air_rate*dt,air_rate*dt),-PI,PI)
         reversed=true
-    if aiming:
+    if actor.facing_lock:
         heading=rotate_toward(heading,orbit,dt*11.8)
         bank=clampf(velocity.dot(Vector2.RIGHT.rotated(-heading))*.087,-.42,.42)
         reversed=true
@@ -591,6 +597,15 @@ func _clear_fraction(pivot:Vector3,delta:Vector3,samples:int)->float:
         return lo
     return 1.
 
+# In a corner there may be no legal third-person viewpoint. Hide only the
+# local avatar and its attachments until the camera clears the silhouette.
+func set_close_view(enabled:bool):
+    if enabled==close_view:return
+    close_view=enabled
+    actor.visible=not enabled
+    street.matchplay.arena.holder.visible=not enabled
+    street.matchplay.arena.pack.visible=not enabled
+
 func follow(dt:float,snap:bool):
     var fade=1. if snap else 1.-exp(-dt*9.3)
     var fast=smoothstep(.35,6.45,speed)
@@ -613,21 +628,34 @@ func follow(dt:float,snap:bool):
             slope=-diff/.65
     stair_pitch=lerpf(stair_pitch,-slope*.36,1. if snap else 1.-exp(-dt*9.))
     var desired_len=1.73 if focus else zoom+fast*.41
+    var framed=actor.carrying
     var target_y=actor.position.y+1.285+(.125 if focus else 0.)-rise*.29
+    if framed:
+        # Clear the swinging hands as the runner turns into a sprint.
+        target_y+=.03 if focus else .09+.33*smoothstep(4.12,5.78,speed)
     # Track the overall slope and jump without coupling camera pitch to footfall.
     follow_height=lerpf(follow_height,target_y,1. if snap else 1.-exp(-dt*21.))
     var pivot=Vector3(at.x,follow_height,at.y)
     if eye_id==-1:glance=glance.lerp(Vector2.ZERO,1. if snap else 1.-exp(-dt*13.))
     var camera_pitch=clampf(elevation+glance.y+stair_pitch,-1.03,.47)
     var arm=Basis(Vector3.UP,camera_yaw())*Basis(Vector3.RIGHT,camera_pitch)
-    var offset=(1. if right else -1.)*(.36 if focus else clampf(zoom*.063,.095,.21))
+    var offset=.36 if focus else clampf(zoom*.063,.095,.21)
     var narrow=0.
-    if street.web and not street.mobile:
-        var pixels=get_window().size
-        narrow=1.-smoothstep(.44,1.03,float(pixels.x)/maxi(1,pixels.y))
+    var pixels=get_window().size
+    var aspect=float(pixels.x)/maxi(1,pixels.y)
+    if street.web or street.mobile:
+        narrow=1.-smoothstep(.44,1.03,aspect)
+    if framed:
+        # Preserve the lane beside the elbow even on stairs. On narrow
+        # screens pull back instead of pushing the avatar under the cursor.
+        offset=(.45 if focus else .51) if right else (.41 if focus else .46)
+        var fit=1.-smoothstep(.48,1.58,aspect)
+        desired_len=maxf(desired_len,1.46+fit*.52)+fit*(.87 if focus else .44)
+    else:
         offset*=1.-narrow*(.54 if focus else .59)
-    if on_stair:offset*=.48
-    shoulder=lerpf(shoulder,offset,fade)
+        if on_stair:offset*=.48
+    offset*=1. if right else -1.
+    shoulder=lerpf(shoulder,offset,fade if snap or not framed else 1.-exp(-dt*17.))
     var full=arm.z*desired_len+arm.x*shoulder
     var limit=desired_len*_clear_fraction(pivot,full,21)
     if snap or limit<arm_len:arm_len=limit
@@ -638,19 +666,24 @@ func follow(dt:float,snap:bool):
     # In a tight room the short boom otherwise fills the frame with the
     # backpack. Rise above it and use the free space on the selected side.
     var pressure=1.-smoothstep(.58,1.98,arm_len) if inside else 0.
+    if framed:pressure=1.-smoothstep(.58,minf(1.98,desired_len),arm_len)
     wall_blend=lerpf(wall_blend,pressure,1. if snap else 1.-exp(-dt*(17. if pressure>wall_blend else 8.)))
-    if wall_blend>.001:
+    if wall_blend>.001 or (framed and arm_len<desired_len-.002):
         var height=actor.position.y+2.244-.32*maxf(0.,camera_pitch)
         var lift=maxf(0.,height-desired.y)*wall_blend
         var up=Vector3.UP*lift
-        desired+=up*_clear_fraction(desired,up,8)
-        var shift=arm.x*wall_blend*(.136 if right else -.136)
-        desired+=shift*_clear_fraction(desired,shift,3)
+        if lift>.001:desired+=up*_clear_fraction(desired,up,8)
+        var lateral=shoulder*(1.-arm_len/desired_len) if framed else wall_blend*(.136 if right else -.136)
+        var shift=arm.x*lateral
+        desired+=shift*_clear_fraction(desired,shift,5)
         desired=pivot+(desired-pivot)*_clear_fraction(pivot,desired-pivot,14)
-        camera_pitch=maxf(-1.11,camera_pitch-.147*wall_blend)
+        if not framed:camera_pitch=maxf(-1.11,camera_pitch-.147*wall_blend)
     if not lot:
         var nearby_floor=ground(Vector2(desired.x,desired.z),level_id)
         if nearby_floor<actor.position.y+2.:desired.y=maxf(desired.y,nearby_floor+.22)
+    var clearance=absf((desired-pivot).dot(arm.x))
+    var squeezed=arm_len<desired_len-.06 and clearance<(.40 if close_view else .36)
+    set_close_view(framed and (squeezed or arm_len<(.58 if close_view else .42)))
     cam.position=desired
     cam.rotation=Vector3(camera_pitch,camera_yaw(),0.)
     var lens=(35. if actor.aim_goal>0. else 45.) if focus else 51.5+fast*4.45+wall_blend*15.
